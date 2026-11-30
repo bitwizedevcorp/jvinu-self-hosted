@@ -28,6 +28,9 @@ export function createGoogleDriveMock({ pageSize: initialPageSize = 2 }: { pageS
   let realFetch: typeof fetch | null = null;
   /** How long each request takes, in ms: none by default. */
   let latency: (request: string) => number = () => 0;
+  /** Drive API requests being answered right now, and the most there have been at once. */
+  let inFlight = 0;
+  let mostInFlight = 0;
 
   function add(name: string, parent: string, mimeType: string, bytes?: string | Buffer): MockFile {
     const file: MockFile = {
@@ -71,9 +74,6 @@ export function createGoogleDriveMock({ pageSize: initialPageSize = 2 }: { pageS
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
-    seen.push(`${method} ${url.pathname}`);
-    const wait = latency(`${method} ${url.pathname}`);
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     const body = async () => {
       const raw = init.body ?? (input instanceof Request ? await input.text() : undefined);
       if (raw === undefined || raw === null) return Buffer.alloc(0);
@@ -81,7 +81,19 @@ export function createGoogleDriveMock({ pageSize: initialPageSize = 2 }: { pageS
       if (raw instanceof URLSearchParams) return Buffer.from(raw.toString());
       return Buffer.from(raw as Uint8Array);
     };
+    seen.push(`${method} ${url.pathname}`);
+    const drive = url.pathname.startsWith("/drive/");
+    if (drive) mostInFlight = Math.max(mostInFlight, ++inFlight);
+    try {
+      const wait = latency(`${method} ${url.pathname}`);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      return await respond(url, method, headers, body);
+    } finally {
+      if (drive) inFlight -= 1;
+    }
+  }
 
+  async function respond(url: URL, method: string, headers: Headers, body: () => Promise<Buffer>): Promise<Response> {
     if (url.host === "oauth2.googleapis.com" && url.pathname === "/token") {
       const form = new URLSearchParams((await body()).toString());
       if (form.get("grant_type") === "authorization_code") {
@@ -187,6 +199,8 @@ export function createGoogleDriveMock({ pageSize: initialPageSize = 2 }: { pageS
     files,
     seen,
     add,
+    /** The most Drive API requests that were in flight at once. */
+    mostInFlight: () => mostInFlight,
     /** How many items each files.list page holds from now on. */
     setPageSize(size: number) {
       pageSize = size;
@@ -202,6 +216,7 @@ export function createGoogleDriveMock({ pageSize: initialPageSize = 2 }: { pageS
       files.clear();
       uploads.clear();
       seen.length = 0;
+      mostInFlight = 0;
       seq = 0;
     },
     /** Answers googleapis.com requests from here; everything else goes to the network as before. */

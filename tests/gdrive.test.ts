@@ -271,6 +271,37 @@ describe("Google Drive driver", () => {
     expect(atReturn).toBeLessThan(12);
   });
 
+  it("copies a folder as it's listed: of same-named files, the one a path opens", async () => {
+    const work = google.files.get("id1")!;
+    const box = add("Box", work.id, FOLDER);
+    const oldest = add("same.txt", box.id, "text/plain", "the oldest");
+    add("same.txt", box.id, "text/plain", "a newer one");
+    // Copying the oldest takes longer: its copy must still be the one the copied folder opens.
+    google.setLatency((request) => (request === `POST /drive/v3/files/${oldest.id}/copy` ? 30 : 0));
+
+    const d = driver("/Work");
+    await d.copy("Box/", "Sub/Box/");
+    expect(await text((await d.read("Box/same.txt")).stream)).toBe("the oldest");
+    expect(await text((await d.read("Sub/Box/same.txt")).stream)).toBe("the oldest");
+    expect((await d.list("Sub/Box/")).files.map((file) => file.key)).toEqual(["Sub/Box/same.txt"]);
+  });
+
+  it("keeps a whole folder copy to a few Drive requests at once, however it branches", async () => {
+    google.setPageSize(100);
+    const tree = add("Tree", google.files.get("id1")!.id, FOLDER);
+    for (let i = 0; i < 4; i++) {
+      const branch = add(`branch-${i}`, tree.id, FOLDER);
+      for (let j = 0; j < 4; j++) {
+        const leaf = add(`leaf-${j}`, branch.id, FOLDER);
+        for (let k = 0; k < 3; k++) add(`file-${k}.txt`, leaf.id, "text/plain", `${i}${j}${k}`);
+      }
+    }
+    google.setLatency(() => 5);
+    await driver("/Work").copy("Tree/", "Sub/Tree/");
+    expect(google.files.size).toBeGreaterThan(2 * (1 + 4 + 16 + 48));
+    expect(google.mostInFlight()).toBeLessThanOrEqual(4);
+  });
+
   it("uploads a file larger than one upload chunk", async () => {
     const work = driver("/Work");
     const size = 8 * 1024 * 1024 + 1234;

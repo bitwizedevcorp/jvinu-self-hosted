@@ -250,6 +250,50 @@ export function pickEntries(nodes: Node[]): FolderEntry[] {
   return [...folders.values(), ...stored.values(), ...exported.values()];
 }
 
+/** Runs one Drive request. */
+type RunRequest = <T>(request: () => Promise<T>) => Promise<T>;
+
+/** Drive requests in flight at once for one folder copy, however its tree branches. */
+const COPY_REQUESTS = 4;
+
+/**
+ * At most `size` requests at once. After the first failure, or once `cancelled` says so,
+ * no request starts: each refuses, with the first failure or `CopyCancelled`.
+ */
+function requestPool(size: number, cancelled?: () => boolean) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  let failed = false;
+  let firstError: unknown;
+  return {
+    failure: () => (failed ? firstError : undefined),
+    run: (async <T>(request: () => Promise<T>): Promise<T> => {
+      while (active >= size) await new Promise<void>((resolve) => waiting.push(resolve));
+      active += 1;
+      try {
+        if (failed) throw firstError;
+        if (cancelled?.()) throw new CopyCancelled();
+        return await request();
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+        throw error;
+      } finally {
+        active -= 1;
+        waiting.shift()?.();
+      }
+    }) as RunRequest,
+  };
+}
+
+/** Waits for every piece of work, then throws the first failure: nothing is left running. */
+async function settleAll(work: Promise<unknown>[]): Promise<void> {
+  const failure = (await Promise.allSettled(work)).find((result) => result.status === "rejected");
+  if (failure) throw (failure as PromiseRejectedResult).reason;
+}
+
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 /** Folders first, then names in natural order: how a listing reads. */
 const sortForDisplay = (entries: FolderEntry[]) =>
@@ -432,24 +476,31 @@ export function googleDriveDriver(target: Target): StorageDriver {
 
   /**
    * Every entry of one folder, up to `maxPages` Drive pages. Duplicates are settled over the
-   * whole folder, not page by page, so what's listed is always what a path opens.
+   * whole folder, not page by page, so what's listed is always what a path opens. `through`
+   * runs each request (a folder copy passes its request pool).
    */
-  async function readFolder(id: string, maxPages: number): Promise<{ entries: FolderEntry[]; pages: number; truncated: boolean }> {
+  async function readFolder(
+    id: string,
+    maxPages: number,
+    through: RunRequest = (request) => request(),
+  ): Promise<{ entries: FolderEntry[]; pages: number; truncated: boolean }> {
     const nodes: Node[] = [];
     let token: string | undefined;
     let pages = 0;
     do {
       if (pages >= maxPages) return { entries: pickEntries(nodes), pages, truncated: true };
-      const data = await call(() =>
-        drive.files.list({
-          q: `${driveQuote(id)} in parents and trashed = false`,
-          fields: `nextPageToken,files(${FIELDS})`,
-          // Oldest first, the order the path lookups use to choose between duplicates.
-          orderBy: "createdTime",
-          pageSize: PAGE,
-          pageToken: token,
-          spaces: "drive",
-        }),
+      const data = await through(() =>
+        call(() =>
+          drive.files.list({
+            q: `${driveQuote(id)} in parents and trashed = false`,
+            fields: `nextPageToken,files(${FIELDS})`,
+            // Oldest first, the order the path lookups use to choose between duplicates.
+            orderBy: "createdTime",
+            pageSize: PAGE,
+            pageToken: token,
+            spaces: "drive",
+          }),
+        ),
       );
       pages += 1;
       nodes.push(...((data.files ?? []) as Node[]));
@@ -597,36 +648,34 @@ export function googleDriveDriver(target: Target): StorageDriver {
   }
 
   /**
-   * Drive can't copy a folder: make the new one, then copy what's inside, level by level —
-   * checking before every request whether the job was cancelled, since the tree is one step.
+   * Drive can't copy a folder: make the new one, then copy what's inside, level by level. The
+   * copy holds what the folder lists — of same-named items, the one a path opens — and every
+   * request of the whole tree goes through one pool, which checks for cancellation first.
    */
-  async function copyTree(sourceId: string, parentId: string, name: string, cancelled?: () => boolean) {
-    const stopIfCancelled = () => {
-      if (cancelled?.()) throw new CopyCancelled();
-    };
-    stopIfCancelled();
-    const made = await call(() => drive.files.create({ requestBody: { name, mimeType: FOLDER, parents: [parentId] }, fields: "id" }));
+  async function copyFolder(sourceId: string, parentId: string, name: string, cancelled?: () => boolean) {
+    const pool = requestPool(COPY_REQUESTS, cancelled);
+    try {
+      await copyTree(sourceId, parentId, name, pool.run);
+    } catch (error) {
+      // Other branches fail with the pool's refusal: report what went wrong first.
+      throw pool.failure() ?? error;
+    }
+  }
+
+  async function copyTree(sourceId: string, parentId: string, name: string, through: RunRequest): Promise<void> {
+    const made = await through(() => call(() => drive.files.create({ requestBody: { name, mimeType: FOLDER, parents: [parentId] }, fields: "id" })));
+    const read = await readFolder(sourceId, FOLDER_PAGES, through);
+    if (read.truncated)
+      throw new StorageUserError(`“${name}” holds more than ${(FOLDER_PAGES * PAGE).toLocaleString("en-US")} items in one folder, more than jvinu copies at once.`, 413);
     const targetId = made.id!;
-    let token: string | undefined;
-    do {
-      stopIfCancelled();
-      const data = await call(() =>
-        drive.files.list({
-          q: `${driveQuote(sourceId)} in parents and trashed = false`,
-          fields: "nextPageToken,files(id,name,mimeType)",
-          pageSize: PAGE,
-          pageToken: token,
-          spaces: "drive",
-        }),
-      );
-      const children = (data.files ?? []) as Node[];
-      await eachLimit(children, 4, async (child) => {
-        if (child.mimeType === FOLDER) return copyTree(child.id, targetId, child.name, cancelled);
-        stopIfCancelled();
-        await call(() => drive.files.copy({ fileId: child.id, requestBody: { name: child.name, parents: [targetId] }, fields: "id" }));
-      });
-      token = data.nextPageToken ?? undefined;
-    } while (token);
+    // A folder holds no request slot while its contents copy: only requests take one.
+    await settleAll(
+      read.entries.map((entry) =>
+        entry.folder
+          ? copyTree(entry.node.id, targetId, entry.node.name, through)
+          : through(() => call(() => drive.files.copy({ fileId: entry.node.id, requestBody: { name: entry.node.name, parents: [targetId] }, fields: "id" }))),
+      ),
+    );
   }
 
   const noFolder = () => new StorageUserError(`No folder “${target.root}” in this Google Drive.`, 404);
@@ -818,7 +867,7 @@ export function googleDriveDriver(target: Target): StorageDriver {
         const found = await entryAt(source);
         if (!found) throw new StorageUserError("That file or folder no longer exists.", 404);
         const { parentId, name } = await destination(to, found);
-        if (found.node.mimeType === FOLDER) return copyTree(found.node.id, parentId, name, options?.cancelled);
+        if (found.node.mimeType === FOLDER) return copyFolder(found.node.id, parentId, name, options?.cancelled);
         await call(() => drive.files.copy({ fileId: found.node.id, requestBody: { name, parents: [parentId] }, fields: "id" }));
       }),
 
