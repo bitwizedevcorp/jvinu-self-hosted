@@ -265,8 +265,16 @@ function requestPool(size: number, cancelled?: () => boolean) {
   const waiting: (() => void)[] = [];
   let failed = false;
   let firstError: unknown;
+  const fail = (error: unknown) => {
+    if (!failed) {
+      failed = true;
+      firstError = error;
+    }
+  };
   return {
     failure: () => (failed ? firstError : undefined),
+    /** Records a failure found between requests, so no further request starts. */
+    fail,
     run: (async <T>(request: () => Promise<T>): Promise<T> => {
       while (active >= size) await new Promise<void>((resolve) => waiting.push(resolve));
       active += 1;
@@ -275,10 +283,7 @@ function requestPool(size: number, cancelled?: () => boolean) {
         if (cancelled?.()) throw new CopyCancelled();
         return await request();
       } catch (error) {
-        if (!failed) {
-          failed = true;
-          firstError = error;
-        }
+        fail(error);
         throw error;
       } finally {
         active -= 1;
@@ -287,6 +292,8 @@ function requestPool(size: number, cancelled?: () => boolean) {
     }) as RunRequest,
   };
 }
+
+type RequestPool = ReturnType<typeof requestPool>;
 
 /** Waits for every piece of work, then throws the first failure: nothing is left running. */
 async function settleAll(work: Promise<unknown>[]): Promise<void> {
@@ -476,19 +483,20 @@ export function googleDriveDriver(target: Target): StorageDriver {
 
   /**
    * Every entry of one folder, up to `maxPages` Drive pages. Duplicates are settled over the
-   * whole folder, not page by page, so what's listed is always what a path opens. `through`
-   * runs each request (a folder copy passes its request pool).
+   * whole folder, not page by page, so what's listed is always what its key opens. `unlisted`
+   * holds the items no key can name (names with "/", Google items not exported).
+   * `through` runs each request (a folder copy passes its request pool's).
    */
   async function readFolder(
     id: string,
     maxPages: number,
     through: RunRequest = (request) => request(),
-  ): Promise<{ entries: FolderEntry[]; pages: number; truncated: boolean }> {
+  ): Promise<{ entries: FolderEntry[]; unlisted: Node[]; pages: number; truncated: boolean }> {
     const nodes: Node[] = [];
     let token: string | undefined;
     let pages = 0;
     do {
-      if (pages >= maxPages) return { entries: pickEntries(nodes), pages, truncated: true };
+      if (pages >= maxPages) return { entries: pickEntries(nodes), unlisted: nodes.filter((node) => !driveListedName(node)), pages, truncated: true };
       const data = await through(() =>
         call(() =>
           drive.files.list({
@@ -506,7 +514,7 @@ export function googleDriveDriver(target: Target): StorageDriver {
       nodes.push(...((data.files ?? []) as Node[]));
       token = data.nextPageToken ?? undefined;
     } while (token);
-    return { entries: pickEntries(nodes), pages, truncated: false };
+    return { entries: pickEntries(nodes), unlisted: nodes.filter((node) => !driveListedName(node)), pages, truncated: false };
   }
 
   /** A folder's entries as keys below `prefix`. */
@@ -649,31 +657,37 @@ export function googleDriveDriver(target: Target): StorageDriver {
 
   /**
    * Drive can't copy a folder: make the new one, then copy what's inside, level by level. The
-   * copy holds what the folder lists — of same-named items, the one a path opens — and every
+   * copy holds what the folder lists — of same-named items, the one its key opens — plus the
+   * items no key names (they can't change what a key opens), and every
    * request of the whole tree goes through one pool, which checks for cancellation first.
    */
   async function copyFolder(sourceId: string, parentId: string, name: string, cancelled?: () => boolean) {
     const pool = requestPool(COPY_REQUESTS, cancelled);
     try {
-      await copyTree(sourceId, parentId, name, pool.run);
+      await copyTree(sourceId, parentId, name, pool);
     } catch (error) {
       // Other branches fail with the pool's refusal: report what went wrong first.
       throw pool.failure() ?? error;
     }
   }
 
-  async function copyTree(sourceId: string, parentId: string, name: string, through: RunRequest): Promise<void> {
-    const made = await through(() => call(() => drive.files.create({ requestBody: { name, mimeType: FOLDER, parents: [parentId] }, fields: "id" })));
-    const read = await readFolder(sourceId, FOLDER_PAGES, through);
-    if (read.truncated)
-      throw new StorageUserError(`“${name}” holds more than ${(FOLDER_PAGES * PAGE).toLocaleString("en-US")} items in one folder, more than jvinu copies at once.`, 413);
+  async function copyTree(sourceId: string, parentId: string, name: string, pool: RequestPool): Promise<void> {
+    // Read first: a folder refused for its size leaves no empty copy behind.
+    const listing = await readFolder(sourceId, FOLDER_PAGES, pool.run);
+    if (listing.truncated) {
+      const tooMany = new StorageUserError(`“${name}” holds more than ${(FOLDER_PAGES * PAGE).toLocaleString("en-US")} items in one folder, more than jvinu copies at once.`, 413);
+      pool.fail(tooMany);
+      throw tooMany;
+    }
+    const made = await pool.run(() => call(() => drive.files.create({ requestBody: { name, mimeType: FOLDER, parents: [parentId] }, fields: "id" })));
     const targetId = made.id!;
+    const items = [...listing.entries.map((entry) => entry.node), ...listing.unlisted];
     // A folder holds no request slot while its contents copy: only requests take one.
     await settleAll(
-      read.entries.map((entry) =>
-        entry.folder
-          ? copyTree(entry.node.id, targetId, entry.node.name, through)
-          : through(() => call(() => drive.files.copy({ fileId: entry.node.id, requestBody: { name: entry.node.name, parents: [targetId] }, fields: "id" }))),
+      items.map((node) =>
+        node.mimeType === FOLDER
+          ? copyTree(node.id, targetId, node.name, pool)
+          : pool.run(() => call(() => drive.files.copy({ fileId: node.id, requestBody: { name: node.name, parents: [targetId] }, fields: "id" }))),
       ),
     );
   }

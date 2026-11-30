@@ -271,11 +271,12 @@ describe("Google Drive driver", () => {
     expect(atReturn).toBeLessThan(12);
   });
 
-  it("copies a folder as it's listed: of same-named files, the one a path opens", async () => {
+  it("copies a folder as it's listed: of same-named files, the one its key opens", async () => {
     const work = google.files.get("id1")!;
     const box = add("Box", work.id, FOLDER);
     const oldest = add("same.txt", box.id, "text/plain", "the oldest");
     add("same.txt", box.id, "text/plain", "a newer one");
+    add("Survey", box.id, "application/vnd.google-apps.form"); // no key names it, but it's still copied
     // Copying the oldest takes longer: its copy must still be the one the copied folder opens.
     google.setLatency((request) => (request === `POST /drive/v3/files/${oldest.id}/copy` ? 30 : 0));
 
@@ -284,6 +285,8 @@ describe("Google Drive driver", () => {
     expect(await text((await d.read("Box/same.txt")).stream)).toBe("the oldest");
     expect(await text((await d.read("Sub/Box/same.txt")).stream)).toBe("the oldest");
     expect((await d.list("Sub/Box/")).files.map((file) => file.key)).toEqual(["Sub/Box/same.txt"]);
+    const copiedBox = [...google.files.values()].find((file) => file.name === "Box" && file.id !== box.id)!;
+    expect([...google.files.values()].filter((file) => file.parents.includes(copiedBox.id)).map((file) => file.name).sort()).toEqual(["Survey", "same.txt"]);
   });
 
   it("keeps a whole folder copy to a few Drive requests at once, however it branches", async () => {
