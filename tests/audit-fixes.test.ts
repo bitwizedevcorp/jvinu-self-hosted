@@ -14,7 +14,6 @@ beforeAll(() => {
 
 describe("backup and restore", () => {
   it("hand Postgres its password in the environment, never on the command line", async () => {
-    // @ts-expect-error a plain .mjs script, without types
     const { pgConnection } = await import("../scripts/pg-connection.mjs");
     const plain = pgConnection("postgres://jvinu:s%40cret@db:5432/jvinu?sslmode=require", {});
     expect(plain.url).toBe("postgres://jvinu@db:5432/jvinu?sslmode=require");
