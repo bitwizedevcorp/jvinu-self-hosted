@@ -27,7 +27,7 @@ function metadataChange(raw: unknown, support: MetadataSupport | undefined): Met
   const problem =
     text("contentType", "Content-Type", 200) ?? text("cacheControl", "Cache-Control", 500) ?? text("contentDisposition", "Content-Disposition", 500);
   if (problem) return problem;
-  if (change.contentType !== undefined && !/^[\w.+-]+\/[\w.+-]+(\s*;.*)?$/.test(change.contentType)) return "Content-Type looks like type/subtype, e.g. text/html.";
+  if (change.contentType !== undefined && !/^[\w.+-]+\/[\w.+-]+(\s*;[^,]*)?$/.test(change.contentType)) return "Content-Type looks like type/subtype, e.g. text/html.";
   if (input.storageClass !== undefined && input.storageClass !== null) {
     if (typeof input.storageClass !== "string" || !support.storageClasses.includes(input.storageClass)) return "That storage class isn't offered here.";
     change.storageClass = input.storageClass;

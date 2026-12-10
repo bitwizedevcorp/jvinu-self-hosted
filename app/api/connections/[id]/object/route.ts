@@ -2,9 +2,9 @@ import { guardConnection } from "@/app/lib/server/guard";
 import { driverFor } from "@/app/lib/server/drivers";
 import type { ByteRange } from "@/app/lib/server/drivers/types";
 import { fail, handle } from "@/app/lib/server/http";
-import { effectiveType } from "@/app/lib/server/mime";
+import { effectiveType, isPdf } from "@/app/lib/server/mime";
 
-const ACTIVE = /html|svg|xml|javascript|ecmascript/i;
+const ACTIVE = /html|svg|xml|xsl|javascript|ecmascript/i;
 const ACTIVE_EXT = /\.(html?|xhtml|svgz?|xml|js|mjs)$/i;
 
 /**
@@ -39,7 +39,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/connections/
     const type = effectiveType(key, object.contentType);
     const filename = key.split("/").pop() ?? "download";
     const active = ACTIVE.test(type) || ACTIVE_EXT.test(key);
-    const pdf = /^application\/pdf\b/i.test(type);
+    const pdf = isPdf(type);
     const headers = new Headers({
       "content-type": type,
       // Never let a stored HTML or SVG file run as this app's own page. PDFs skip the

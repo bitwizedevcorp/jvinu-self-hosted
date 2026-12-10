@@ -36,7 +36,7 @@ export async function startDownload(link: ShareLink, driver: StorageDriver, key 
   return { kind: "stream", object };
 }
 
-const ACTIVE = /html|svg|xml|javascript|ecmascript/i;
+const ACTIVE = /html|svg|xml|xsl|javascript|ecmascript/i;
 
 /** A download, never a page: always an attachment, and nothing a browser would run. */
 export function attachmentResponse(object: ObjectBody, name: string): Response {
