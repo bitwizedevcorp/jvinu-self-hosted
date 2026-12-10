@@ -1,7 +1,7 @@
 import "server-only";
 import { LINK_VISITOR, recordActivity } from "./activity";
 import { StorageUserError } from "./drivers/types";
-import { checkPassword, openLink, overLimit, refusal, type Refusal } from "./share-access";
+import { checkPassword, openLink, overLimit, overServerLimit, refusal, type Refusal } from "./share-access";
 import { servedFromCopy, shareDriverFor } from "./share-copies";
 import { startDownload, type Delivery } from "./share-serve";
 import type { ShareLink } from "./shares";
@@ -25,8 +25,8 @@ export async function viewLink(token: string, headers: Headers): Promise<Viewing
 /**
  * Turns a share link into one download, or says why not — every check in its order:
  *
- * 1. the per-address, per-link and overall download limits;
- * 2. the link exists and still works (not expired, used up or revoked);
+ * 1. the per-address and per-link download limits;
+ * 2. the link exists and still works (not expired, used up or revoked), then the overall limit;
  * 3. the password, when it has one, with backoff for wrong guesses;
  * 4. the connection is still there;
  * 5. the bytes, from the share bucket's copy once it's ready — the original until then, or
@@ -41,6 +41,8 @@ export async function redeemLink(token: string, password: string | null, headers
   if (busy) return { refused: busy };
   const opened = await openLink(token);
   if ("code" in opened) return { refused: opened };
+  const serverBusy = overServerLimit("download");
+  if (serverBusy) return { refused: serverBusy };
   const { link, passwordHash } = opened;
   const wrong = await checkPassword(link, passwordHash, password, headers);
   if (wrong) return { refused: wrong };

@@ -63,6 +63,14 @@ export function recordMiss(key: string, now = Date.now()) {
   }
 }
 
+/** Takes back one miss recorded for a guess that turned out right. */
+export function forgetMiss(key: string) {
+  const entry = misses.get(key);
+  if (!entry) return;
+  entry.count -= 1;
+  if (entry.count <= 0) misses.delete(key);
+}
+
 export function clearMisses(key: string) {
   misses.delete(key);
 }

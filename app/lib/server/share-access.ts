@@ -1,5 +1,5 @@
 import "server-only";
-import { clearMisses, recordMiss, take, waitBeforeGuess } from "./rate-limit";
+import { clearMisses, forgetMiss, recordMiss, take, waitBeforeGuess } from "./rate-limit";
 import { findShareByToken, hashToken, passwordMatches, stateOf, type ShareLink } from "./shares";
 
 /**
@@ -46,25 +46,33 @@ const LIMITS = {
 } as const;
 
 /**
- * Counts a visit against the limits; a refusal when one is used up. The sender's own limit
- * is checked first and only a visit that passes it counts towards the link's and the
- * server's: one sender flooding a link uses up their own allowance, not everyone's. (Without
+ * Counts a visit against the sender's and the link's limits; a refusal when one is used up.
+ * The sender's own limit is checked first and only a visit that passes it counts towards the
+ * link's: one sender flooding a link uses up their own allowance, not everyone's. (Without
  * a trusted proxy the sender's address can be forged, so a flood from many forged addresses
  * can still make that one link busy — run jvinu behind a proxy with JVINU_TRUST_PROXY=1.)
+ * The server-wide limit is counted separately, by `overServerLimit`, once the link is known
+ * to work: links that don't exist mustn't use it up for the real ones.
  */
 export function overLimit(kind: keyof typeof LIMITS, token: string, headers: Headers): Refusal | null {
   const limits = LIMITS[kind];
-  const checks: [string, number | null][] = [
+  const checks: [string, number][] = [
     [`${kind}:address:${addressOf(headers)}`, limits.address],
     [`${kind}:link:${hashToken(token)}`, limits.link],
-    [`${kind}:all`, limits.all],
   ];
   for (const [key, limit] of checks) {
-    if (limit === null) continue;
     const verdict = take(key, limit, MINUTE);
     if (!verdict.ok) return refusal("busy", verdict.retryAfter);
   }
   return null;
+}
+
+/** Counts a visit to a link that works against the server-wide limit, where there is one. */
+export function overServerLimit(kind: keyof typeof LIMITS): Refusal | null {
+  const limit = LIMITS[kind].all;
+  if (limit === null) return null;
+  const verdict = take(`${kind}:all`, limit, MINUTE);
+  return verdict.ok ? null : refusal("busy", verdict.retryAfter);
 }
 
 /** The link behind a token, if it works; otherwise why not. */
@@ -93,11 +101,12 @@ export async function checkPassword(
   const wait = () => Math.max(waitBeforeGuess(mine, PER_ADDRESS_FREE), waitBeforeGuess(everyone, PER_LINK_FREE));
   const before = wait();
   if (before > 0) return refusal("slow-down", before);
-  if (!(await passwordMatches(given, passwordHash))) {
-    recordMiss(mine);
-    recordMiss(everyone);
-    return refusal("wrong-password", wait() || undefined);
-  }
+  // Counted as a miss before the (slow) compare, so guesses sent all at once each see the
+  // ones before them; taken back when the password is right.
+  recordMiss(mine);
+  recordMiss(everyone);
+  if (!(await passwordMatches(given, passwordHash))) return refusal("wrong-password", wait() || undefined);
   clearMisses(mine);
+  forgetMiss(everyone);
   return null;
 }

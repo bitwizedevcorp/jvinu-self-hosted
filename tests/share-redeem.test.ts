@@ -72,4 +72,20 @@ describe("redeeming a share link", () => {
     expect(await viewLink(locked.token, visitor())).toMatchObject({ protected: true });
     expect(await viewLink("y".repeat(32), visitor())).toMatchObject({ refused: { code: "missing" } });
   });
+
+  it("doesn't let made-up links use up the server's download allowance for real ones", async () => {
+    const redeemLink = await redeem();
+    const { token } = await newLink();
+    for (let i = 0; i < 3100; i++) await redeemLink(`made-up-${i}`, null, new Headers({ "x-forwarded-for": `203.0.${i >> 8}.${i & 255}` }));
+    expect(await redeemLink(token, null, visitor())).toHaveProperty("delivery");
+  });
+
+  it("allows only the free wrong guesses when they arrive all at once", async () => {
+    const redeemLink = await redeem();
+    const { token } = await newLink({ password: "the real one" });
+    const guesser = new Headers({ "x-forwarded-for": "192.0.2.77" });
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => redeemLink(token, `guess-${i}`, guesser)));
+    const evaluated = answers.filter((answer) => "refused" in answer && answer.refused.code === "wrong-password");
+    expect(evaluated.length).toBeLessThanOrEqual(5);
+  });
 });
