@@ -1,5 +1,6 @@
 import "server-only";
 import { signsLinks } from "./drivers/links";
+import { revokeWrites } from "./connection-changes";
 import { randomUUID } from "node:crypto";
 import { openWith, sealWith } from "./crypto";
 import { db } from "./db";
@@ -245,6 +246,8 @@ export async function updateConnection(
   if (patch.name !== undefined) changed += await database.run(`update connections set name = ? where id = ?`, [patch.name, id]);
   if (patch.readOnly !== undefined)
     changed += await database.run(`update connections set read_only = ? where id = ?`, [patch.readOnly ? 1 : 0, id]);
+  // Read-only means every write is refused: jobs and transfers already writing here too.
+  if (patch.readOnly) revokeWrites(id);
   return changed > 0;
 }
 

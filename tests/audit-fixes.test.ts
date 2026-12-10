@@ -12,6 +12,24 @@ beforeAll(() => {
   delete process.env.JVINU_DATABASE_URL;
 });
 
+describe("writes already under way", () => {
+  it("stop once their connection is made read-only or disconnected", async () => {
+    const { trackWrites, revokeWrites } = await import("../app/lib/server/connection-changes");
+    const { memoryDriver } = await import("./memory-driver");
+    const files = memoryDriver({ "a.txt": "a" });
+    // A job's driver, made when the job started.
+    const running = trackWrites(files, "conn-revoked");
+    await running.write("b.txt", new TextEncoder().encode("b"));
+    revokeWrites("conn-revoked");
+    await expect(running.write("c.txt", new TextEncoder().encode("c"))).rejects.toMatchObject({ status: 403 });
+    await expect(running.copy("a.txt", "d.txt")).rejects.toMatchObject({ status: 403 });
+    expect(await running.findFile("c.txt")).toBeNull();
+    // Reading is untouched, and a request made afterwards is checked as usual by its own guard.
+    expect(await running.findFile("a.txt")).not.toBeNull();
+    await trackWrites(files, "conn-revoked").write("e.txt", new TextEncoder().encode("e"));
+  });
+});
+
 describe("sessions", () => {
   const OIDC = {
     JVINU_OIDC_ISSUER: "https://idp.example.com",

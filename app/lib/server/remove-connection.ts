@@ -1,6 +1,6 @@
 import "server-only";
 import { forgetConnectionActivity } from "./activity";
-import { connectionChanged } from "./connection-changes";
+import { connectionChanged, revokeWrites } from "./connection-changes";
 import { deleteConnection } from "./connections";
 import { forgetConnectionNotes } from "./notes";
 import { forgetConnectionLinks } from "./shares";
@@ -12,6 +12,8 @@ import { forgetConnectionItems } from "./user-items";
  * wasn't there.
  */
 export async function removeConnection(id: string): Promise<boolean> {
+  // Jobs and transfers already writing here stop before anything else is forgotten.
+  revokeWrites(id);
   const removed = await deleteConnection(id);
   await forgetConnectionItems(id);
   await forgetConnectionNotes(id);
