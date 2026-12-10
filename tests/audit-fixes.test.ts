@@ -12,6 +12,66 @@ beforeAll(() => {
   delete process.env.JVINU_DATABASE_URL;
 });
 
+describe("sessions", () => {
+  const OIDC = {
+    JVINU_OIDC_ISSUER: "https://idp.example.com",
+    JVINU_OIDC_CLIENT_ID: "client-id",
+    JVINU_OIDC_CLIENT_SECRET: "client-secret",
+    JVINU_PUBLIC_URL: "https://storage.example.com",
+  };
+  const ENV = [...Object.keys(OIDC), "JVINU_OIDC_ALLOWED", "JVINU_OIDC_ALLOW_ANY", "JVINU_ADMIN_PASSWORD", "JVINU_DEMO", "JVINU_ADMINS", "JVINU_OIDC_TRUST_UNVERIFIED_EMAIL"];
+  const clean = () => ENV.forEach((key) => delete process.env[key]);
+  const auth = () => import("../app/lib/server/auth");
+
+  it("end for the demo visitor once the demo is turned off", async () => {
+    clean();
+    const { stillAdmitted } = await auth();
+    process.env.JVINU_DEMO = "1";
+    expect(await stillAdmitted("demo", "password", null)).toBe(true);
+    delete process.env.JVINU_DEMO;
+    process.env.JVINU_ADMIN_PASSWORD = "a-long-enough-password";
+    expect(await stillAdmitted("demo", "password", null)).toBe(false);
+  });
+
+  it("end for single sign-on accounts no longer allowed in, or once single sign-on is off", async () => {
+    clean();
+    const { stillAdmitted } = await auth();
+    Object.assign(process.env, OIDC, { JVINU_OIDC_ALLOWED: "anna@example.com,@team.example.com" });
+    expect(await stillAdmitted("oidc:1", "oidc", "anna@example.com")).toBe(true);
+    expect(await stillAdmitted("oidc:2", "oidc", "bo@team.example.com")).toBe(true);
+    process.env.JVINU_OIDC_ALLOWED = "@team.example.com";
+    expect(await stillAdmitted("oidc:1", "oidc", "anna@example.com")).toBe(false);
+    clean();
+    process.env.JVINU_ADMIN_PASSWORD = "a-long-enough-password";
+    expect(await stillAdmitted("oidc:2", "oidc", "bo@team.example.com")).toBe(false);
+  });
+
+  it("end for the password account once no admin password is in force", async () => {
+    clean();
+    const { stillAdmitted } = await auth();
+    process.env.JVINU_ADMIN_PASSWORD = "a-long-enough-password";
+    expect(await stillAdmitted("admin", "password", null)).toBe(true);
+    // Single sign-on only now, and no password chosen in the browser.
+    clean();
+    Object.assign(process.env, OIDC, { JVINU_OIDC_ALLOW_ANY: "1" });
+    expect(await stillAdmitted("admin", "password", null)).toBe(false);
+  });
+
+  it("keep an email the provider didn't verify away from the admin list", async () => {
+    clean();
+    const { oidcAdmission } = await auth();
+    const anyone = { allowed: [], allowAny: true };
+    expect(oidcAdmission({ email: "boss@example.com", email_verified: false }, anyone)).toEqual({ email: undefined });
+    expect(oidcAdmission({ email: "boss@example.com", email_verified: true }, anyone)).toEqual({ email: "boss@example.com" });
+    const listed = { allowed: ["boss@example.com"], allowAny: false };
+    expect(oidcAdmission({ email: "boss@example.com" }, listed)).toBeNull();
+    expect(oidcAdmission({ email: "boss@example.com", email_verified: true }, listed)).toEqual({ email: "boss@example.com" });
+    process.env.JVINU_OIDC_TRUST_UNVERIFIED_EMAIL = "1";
+    expect(oidcAdmission({ email: "boss@example.com" }, anyone)).toEqual({ email: "boss@example.com" });
+    clean();
+  });
+});
+
 describe("Parquet footers", () => {
   it("refuse to build millions of containers from a few bytes each", async () => {
     const { CompactReader, ThriftError } = await import("../app/lib/server/data/thrift");

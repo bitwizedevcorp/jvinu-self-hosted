@@ -101,6 +101,40 @@ export function authConfig(): { password: boolean; oidc: OidcSettings | null; de
   return { password: password.length >= 12, oidc, demo: demoMode(), problems };
 }
 
+/**
+ * Whether a session's account may still sign in as the server is set up now. Sign-in checks
+ * run when a session starts; this repeats them for every request, so a session ends with the
+ * access it came from: the demo once it's turned off, an SSO account once single sign-on is
+ * off or the allowlist no longer has it, the password account once no password is in force.
+ */
+export async function stillAdmitted(userId: string, provider: string, providerEmail: string | null): Promise<boolean> {
+  if (userId === DEMO_USER.id) return demoMode();
+  if (provider === "oidc") {
+    const { oidc } = authConfig();
+    return Boolean(oidc) && emailAllowed(providerEmail ?? undefined, oidc!.allowed, oidc!.allowAny);
+  }
+  const { passwordMode } = await import("./first-run");
+  const mode = await passwordMode();
+  return mode === "env" || mode === "stored";
+}
+
+/**
+ * Whether an identity provider's account may sign in, and the email jvinu keeps for it: the
+ * email counts (for the allowlist, and for JVINU_ADMINS later) only if the provider verified
+ * it, or JVINU_OIDC_TRUST_UNVERIFIED_EMAIL says to trust it. With JVINU_OIDC_ALLOW_ANY an
+ * unverified account still signs in, but without an email that could make it an admin.
+ * null when it may not sign in.
+ */
+export function oidcAdmission(claims: Readonly<Record<string, unknown>>, oidc: Pick<OidcSettings, "allowed" | "allowAny">): { email: string | undefined } | null {
+  const email = typeof claims.email === "string" ? claims.email : undefined;
+  // A missing claim counts as unverified. Providers that never send it (Microsoft Entra) need
+  // JVINU_OIDC_TRUST_UNVERIFIED_EMAIL=1.
+  const verified = claims.email_verified === true || process.env.JVINU_OIDC_TRUST_UNVERIFIED_EMAIL === "1";
+  const vouched = verified ? email : undefined;
+  if (!oidc.allowAny && !emailAllowed(vouched, oidc.allowed)) return null;
+  return { email: vouched };
+}
+
 /** Whether an email may sign in. An empty list admits nobody unless `allowAny` is set. */
 export function emailAllowed(email: string | undefined, allowed: string[], allowAny = false): boolean {
   if (allowAny) return true;
@@ -187,6 +221,10 @@ export async function currentUser(): Promise<SessionUser | null> {
     [digest(token).toString("hex")],
   );
   if (!row || row.expires_at < new Date().toISOString()) return null;
+  if (!(await stillAdmitted(row.user_id, row.provider, row.user_email))) {
+    await (await db()).run(`delete from sessions where id = ?`, [digest(token).toString("hex")]);
+    return null;
+  }
   return {
     id: row.user_id,
     name: row.profile_name || row.user_name,

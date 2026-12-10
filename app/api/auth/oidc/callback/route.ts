@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { authConfig, createSession, emailAllowed, isHttps } from "@/app/lib/server/auth";
+import { authConfig, createSession, isHttps, oidcAdmission } from "@/app/lib/server/auth";
 import { client, oidcConfiguration, redirectUri } from "@/app/lib/server/oidc";
 import { unseal } from "@/app/lib/server/vault";
 
@@ -28,17 +28,13 @@ export async function GET(request: Request) {
     });
     const claims = tokens.claims();
     if (!claims) return fail("oidc-failed");
-    const email = typeof claims.email === "string" ? claims.email : undefined;
-    // An allowlisted email only counts if the IdP says it verified it: a missing claim counts
-    // as unverified. Providers that never send it (Microsoft Entra) need
-    // JVINU_OIDC_TRUST_UNVERIFIED_EMAIL=1. Checked on every sign-in, even though authConfig
-    // already refuses an empty list without JVINU_OIDC_ALLOW_ANY.
-    const verified = claims.email_verified === true || process.env.JVINU_OIDC_TRUST_UNVERIFIED_EMAIL === "1";
-    if (!oidc.allowAny && (!verified || !emailAllowed(email, oidc.allowed))) {
-      return fail("not-allowed");
-    }
-    const name = (typeof claims.name === "string" && claims.name) || email || String(claims.sub);
-    await createSession({ id: `oidc:${claims.sub}`, name, email, provider: "oidc" }, isHttps(request));
+    // Checked on every sign-in, even though authConfig already refuses an empty list without
+    // JVINU_OIDC_ALLOW_ANY.
+    const admitted = oidcAdmission(claims, oidc);
+    if (!admitted) return fail("not-allowed");
+    const shown = typeof claims.email === "string" ? claims.email : undefined;
+    const name = (typeof claims.name === "string" && claims.name) || shown || String(claims.sub);
+    await createSession({ id: `oidc:${claims.sub}`, name, email: admitted.email, provider: "oidc" }, isHttps(request));
     return Response.redirect(new URL("/dashboard", oidc.publicUrl), 303);
   } catch (error) {
     console.error("[oidc] callback failed", error);
