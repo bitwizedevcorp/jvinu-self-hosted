@@ -91,44 +91,105 @@ export function looksLikeFiles(value: string): boolean {
   return DATA_EXTENSION.test(value) || (value.includes("*") && (value.includes("/") || value.includes(".")));
 }
 
-/** A DuckDB-style glob as a regular expression: ** crosses folders, * and ? don't. */
-export function globToRegExp(glob: string): RegExp {
-  let out = "^";
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === "*" && glob[i + 1] === "*") {
-      // "a/**/b" also matches "a/b".
-      if (glob[i + 2] === "/") {
-        out += "(?:.*/)?";
-        i += 2;
-      } else {
-        out += ".*";
-        i += 1;
-      }
-    } else if (c === "*") out += "[^/]*";
-    else if (c === "?") out += "[^/]";
-    else if (c === "[") {
-      const end = glob.indexOf("]", i + 1);
-      if (end === -1) out += "\\[";
-      else {
+/** One step of a glob: a character test, or (null) any character at all. */
+type Edge = { test: ((c: string) => boolean) | null; to: number };
+type State = { edges: Edge[]; empty: number[] };
+
+/**
+ * How many state steps one pattern may take over all the keys it's tried on. Matching is
+ * linear in the key's length, but a long pattern over many long keys still adds up.
+ */
+const MATCH_BUDGET = 50_000_000;
+
+/**
+ * A DuckDB-style glob as a matcher: ** crosses folders, * and ? don't, [..] and {a,b} as
+ * usual. It runs as a state machine, every possible position at once, so its time grows with
+ * the key's length times the pattern's, never exponentially as a backtracking regular
+ * expression can ('{*,*}' repeated, say). Past MATCH_BUDGET steps in all, it refuses.
+ */
+export function globMatcher(glob: string): (key: string) => boolean {
+  const states: State[] = [];
+  const state = () => states.push({ edges: [], empty: [] }) - 1;
+  const notSlash = (c: string) => c !== "/";
+  const step = (from: number, test: Edge["test"]) => {
+    const to = state();
+    states[from].edges.push({ test, to });
+    return to;
+  };
+
+  /** Compiles glob[i..) up to a closing "}" or "," inside braces (when `nested`); returns the end state and position. */
+  function compile(from: number, i: number, nested: boolean): [number, number] {
+    let at = from;
+    for (; i < glob.length; i++) {
+      const c = glob[i];
+      if (nested && (c === "," || c === "}")) return [at, i];
+      if (c === "*" && glob[i + 1] === "*") {
+        if (glob[i + 2] === "/") {
+          // "a/**/b" also matches "a/b": nothing, or anything ending in "/".
+          const after = state();
+          const inside = state();
+          states[at].empty.push(after, inside);
+          states[inside].edges.push({ test: null, to: inside }, { test: (ch) => ch === "/", to: after });
+          at = after;
+          i += 2;
+        } else {
+          const loop = state();
+          states[at].empty.push(loop);
+          states[loop].edges.push({ test: null, to: loop });
+          at = loop;
+          i += 1;
+        }
+      } else if (c === "*") {
+        const loop = state();
+        states[at].empty.push(loop);
+        states[loop].edges.push({ test: notSlash, to: loop });
+        at = loop;
+      } else if (c === "?") at = step(at, notSlash);
+      else if (c === "[" && glob.indexOf("]", i + 1) !== -1) {
+        const end = glob.indexOf("]", i + 1);
         const body = glob.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\");
-        out += `[${body}]`;
+        // One character against one class: no backtracking to speak of.
+        const set = new RegExp(`^[${body}]$`);
+        at = step(at, (ch) => set.test(ch));
         i = end;
-      }
-    } else if (c === "{") {
-      const end = glob.indexOf("}", i + 1);
-      if (end === -1) out += "\\{";
-      else {
-        out += `(?:${glob
-          .slice(i + 1, end)
-          .split(",")
-          .map((part) => part.replace(/[.+^$()|\\]/g, "\\$&").replace(/\*/g, "[^/]*"))
-          .join("|")})`;
-        i = end;
-      }
-    } else out += c.replace(/[.+^$()|\\\]]/g, "\\$&");
+      } else if (c === "{" && glob.indexOf("}", i + 1) !== -1) {
+        const join = state();
+        let j = i;
+        do {
+          const start = state();
+          states[at].empty.push(start);
+          const [end, stop] = compile(start, j + 1, true);
+          states[end].empty.push(join);
+          j = stop;
+        } while (glob[j] === ",");
+        at = join;
+        i = j;
+      } else at = step(at, (ch) => ch === c);
+    }
+    return [at, i];
   }
-  return new RegExp(`${out}$`);
+  const accept = compile(state(), 0, false)[0];
+
+  let spent = 0;
+  const close = (set: Set<number>) => {
+    for (const s of set) for (const next of states[s].empty) set.add(next);
+    return set;
+  };
+  const start = close(new Set([0]));
+  return (key) => {
+    let current = new Set(start);
+    for (const c of key) {
+      const next = new Set<number>();
+      for (const s of current) {
+        for (const edge of states[s].edges) if (edge.test === null || edge.test(c)) next.add(edge.to);
+      }
+      spent += current.size;
+      if (spent > MATCH_BUDGET) throw new StorageUserError("That file pattern is too complex to match against this many files. Simplify it, or start it further down.", 422);
+      if (!next.size) return false;
+      current = close(next);
+    }
+    return current.has(accept);
+  };
 }
 
 /** The folder a glob starts in: everything before its first wildcard, cut at a "/". */
@@ -151,9 +212,9 @@ async function matchFiles(driver: StorageDriver, pattern: string): Promise<Match
     const hit = await driver.findFile(pattern);
     return hit ? [{ key: hit.key, size: hit.size }] : [];
   }
-  const regex = globToRegExp(pattern);
+  const matcher = globMatcher(pattern);
   const { files, truncated } = await driver.inventory(staticPrefix(pattern), Math.ceil(MAX_FILES / 1000) + 5);
-  const matches = files.filter((file) => regex.test(file.key) && !file.key.endsWith("/")).map((file) => ({ key: file.key, size: file.size }));
+  const matches = files.filter((file) => !file.key.endsWith("/") && matcher(file.key)).map((file) => ({ key: file.key, size: file.size }));
   if (truncated && !matches.length) {
     throw new StorageUserError(`“${pattern}” starts in a folder with too many objects to scan. Start the path further down.`, 413);
   }

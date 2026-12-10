@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { exportSql, globToRegExp, looksLikeFiles, runSql, staticPrefix, stringLiterals } from "../app/lib/server/data/sql";
+import { exportSql, globMatcher, looksLikeFiles, runSql, staticPrefix, stringLiterals } from "../app/lib/server/data/sql";
 import { loadFolder, memoryDriver } from "./memory-driver";
 
 const DATA = path.join(__dirname, "fixtures", "data");
@@ -37,12 +37,27 @@ describe("finding file names in SQL", () => {
   });
 
   it("matches globs the way DuckDB does", () => {
-    const re = globToRegExp("sales/**/*.csv");
-    expect(re.test("sales/2024/jan.csv")).toBe(true);
-    expect(re.test("sales/jan.csv")).toBe(true);
-    expect(re.test("other/2024/jan.csv")).toBe(false);
-    expect(globToRegExp("sales/*/jan.csv").test("sales/2024/x/jan.csv")).toBe(false);
-    expect(globToRegExp("sales/202[45]/{jan,feb}.csv").test("sales/2025/feb.csv")).toBe(true);
+    const matches = globMatcher("sales/**/*.csv");
+    expect(matches("sales/2024/jan.csv")).toBe(true);
+    expect(matches("sales/jan.csv")).toBe(true);
+    expect(matches("sales/a/b/c/jan.csv")).toBe(true);
+    expect(matches("other/2024/jan.csv")).toBe(false);
+    expect(globMatcher("sales/*/jan.csv")("sales/2024/x/jan.csv")).toBe(false);
+    expect(globMatcher("sales/202[45]/{jan,feb}.csv")("sales/2025/feb.csv")).toBe(true);
+    expect(globMatcher("sales/202[!5]/*.csv")("sales/2025/feb.csv")).toBe(false);
+    expect(globMatcher("logs/**.jsonl")("logs/a/b.jsonl")).toBe(true);
+    expect(globMatcher("a?c.{csv,tsv}")("abc.tsv")).toBe(true);
+    expect(globMatcher("a?c.csv")("a/c.csv")).toBe(false);
+    expect(globMatcher("data/x.csv")("data/x.csv")).toBe(true);
+    expect(globMatcher("data/x.csv")("data/xycsv")).toBe(false);
+  });
+
+  it("matches a pattern built to backtrack in linear time", () => {
+    const evil = globMatcher(`${"{*,*}".repeat(24)}#.csv`);
+    const key = `${"a".repeat(60)}/x.csv`;
+    const started = performance.now();
+    for (let i = 0; i < 200; i++) expect(evil(key)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1000);
     expect(staticPrefix("sales/2024/*.csv")).toBe("sales/2024/");
     expect(staticPrefix("*.csv")).toBe("");
   });
