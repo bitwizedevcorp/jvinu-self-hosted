@@ -19,6 +19,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { pgConnection } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
 const fail = (message) => {
@@ -43,7 +44,8 @@ if (existsSync(path.join(dataDir, "avatars"))) cpSync(path.join(dataDir, "avatar
 const databaseUrl = process.env.JVINU_DATABASE_URL ?? "";
 let database;
 if (/^postgres(ql)?:\/\//.test(databaseUrl)) {
-  const dump = spawnSync("pg_dump", ["--format=custom", "--no-owner", "--file", path.join(stage, "jvinu.pgdump"), databaseUrl], { stdio: "inherit" });
+  const { url, env } = pgConnection(databaseUrl);
+  const dump = spawnSync("pg_dump", ["--format=custom", "--no-owner", "--file", path.join(stage, "jvinu.pgdump"), url], { stdio: "inherit", env });
   if (dump.status !== 0) fail("pg_dump failed (is it installed, and can it reach the database?).");
   database = "postgres";
 } else {

@@ -12,6 +12,20 @@ beforeAll(() => {
   delete process.env.JVINU_DATABASE_URL;
 });
 
+describe("backup and restore", () => {
+  it("hand Postgres its password in the environment, never on the command line", async () => {
+    // @ts-expect-error a plain .mjs script, without types
+    const { pgConnection } = await import("../scripts/pg-connection.mjs");
+    const plain = pgConnection("postgres://jvinu:s%40cret@db:5432/jvinu?sslmode=require", {});
+    expect(plain.url).toBe("postgres://jvinu@db:5432/jvinu?sslmode=require");
+    expect(plain.env.PGPASSWORD).toBe("s@cret");
+    const inQuery = pgConnection("postgresql://db/jvinu?user=jvinu&password=hunter2", {});
+    expect(inQuery.url).not.toContain("hunter2");
+    expect(inQuery.env.PGPASSWORD).toBe("hunter2");
+    expect(pgConnection("postgres://db/jvinu", {}).env.PGPASSWORD).toBeUndefined();
+  });
+});
+
 describe("stored content types", () => {
   it("are used only when they name one media type; otherwise the file name decides", async () => {
     const { effectiveType, isPdf } = await import("../app/lib/server/mime");

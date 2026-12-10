@@ -17,6 +17,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { pgConnection } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
 const HEADER = MAGIC.length + 16 + 12;
@@ -71,8 +72,10 @@ if (manifest.database === "sqlite") {
 } else {
   const url = process.env.JVINU_DATABASE_URL ?? "";
   if (!/^postgres(ql)?:\/\//.test(url)) fail("this backup is of a Postgres database: set JVINU_DATABASE_URL to the one to restore into.");
-  const restored = spawnSync("pg_restore", ["--no-owner", ...(force ? ["--clean", "--if-exists"] : []), "--dbname", url, path.join(stage, "jvinu.pgdump")], {
+  const connection = pgConnection(url);
+  const restored = spawnSync("pg_restore", ["--no-owner", ...(force ? ["--clean", "--if-exists"] : []), "--dbname", connection.url, path.join(stage, "jvinu.pgdump")], {
     stdio: "inherit",
+    env: connection.env,
   });
   if (restored.status !== 0) fail("pg_restore failed.");
 }

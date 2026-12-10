@@ -27,7 +27,7 @@ COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 # Backups: docker compose exec -e JVINU_BACKUP_PASSPHRASE jvinu node scripts/backup.mjs /data/backup.jvbak
-COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs ./scripts/
+COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs scripts/pg-connection.mjs ./scripts/
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
