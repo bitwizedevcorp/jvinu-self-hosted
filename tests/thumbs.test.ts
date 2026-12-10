@@ -37,6 +37,11 @@ function fakeDriver(files: Map<string, Buffer>) {
       });
       return { stream, size: data.length, total: data.length };
     },
+    // The version the cache trusts: the object's own ETag, from its content.
+    findFile: async (key: string) => {
+      const data = files.get(key);
+      return data ? { key, size: data.length, etag: createHash("md5").update(data).digest("hex"), lastModified: null, storageClass: null } : null;
+    },
   } as unknown as StorageDriver;
   return { driver, reads };
 }
@@ -102,6 +107,26 @@ describe("thumbnail cache", () => {
     expect(reads.get("changing.jpg")).toBe(2);
   });
 
+  it("doesn't fetch an original again for a version the client made up", async () => {
+    const { thumbnailFor } = await import("../app/lib/server/thumbs");
+    const { driver, reads } = fakeDriver(new Map([["same.jpg", await noisyJpeg(7)]]));
+    for (const version of ["v1", "made-up-1", "made-up-2", "made-up-3"]) expect(await thumbnailFor(driver, "conn", "same.jpg", version)).not.toBeNull();
+    expect(reads.get("same.jpg")).toBe(1);
+  });
+
+  it("counts remembered failures against the cap, so they're evicted like thumbnails", async () => {
+    const { thumbnailFor, thumbCacheStats } = await import("../app/lib/server/thumbs");
+    const files = new Map<string, Buffer>();
+    for (let i = 0; i < 300; i++) files.set(`junk/${i}.jpg`, Buffer.from(`not an image ${i}`));
+    const { driver } = fakeDriver(files);
+    const before = (await thumbCacheStats()).files;
+    for (let i = 0; i < 300; i++) await thumbnailFor(driver, "conn", `junk/${i}.jpg`, "v1");
+    const stats = await thumbCacheStats();
+    // 300 markers of 4 KiB each are more than the 1 MiB cap: some were evicted.
+    expect(stats.files).toBeLessThan(before + 300);
+    expect(stats.bytes).toBeLessThanOrEqual(stats.cap);
+  });
+
   it("remembers files it can't thumbnail, without fetching them again", async () => {
     const { thumbnailFor } = await import("../app/lib/server/thumbs");
     const { driver, reads } = fakeDriver(new Map([["not-really.jpg", Buffer.from("this is text, not a JPEG")]]));
@@ -113,13 +138,15 @@ describe("thumbnail cache", () => {
   it("seals the cached thumbnails of an encrypted connection", async () => {
     const { thumbnailFor } = await import("../app/lib/server/thumbs");
     const key = randomBytes(32);
-    const { driver, reads } = fakeDriver(new Map([["secret.jpg", await noisyJpeg(7)]]));
+    const original = await noisyJpeg(7);
+    const { driver, reads } = fakeDriver(new Map([["secret.jpg", original]]));
     const sealed: StorageDriver = { ...driver, cacheCipher: { seal: (data) => encryptBuffer(key, data), open: (data) => decryptBuffer(key, data) } };
     const thumb = await thumbnailFor(sealed, "vault", "secret.jpg", "v1");
     const isWebp = (data: Buffer) => data.subarray(0, 4).toString("latin1") === "RIFF" && data.subarray(8, 12).toString("latin1") === "WEBP";
     expect(thumb && isWebp(thumb)).toBe(true);
     // On disk it's ciphertext…
-    const file = createHash("sha256").update("vault\nsecret.jpg\nv1").digest("hex") + ".webp";
+    const etag = createHash("md5").update(original).digest("hex");
+    const file = createHash("sha256").update(`vault\nsecret.jpg\n${etag}`).digest("hex") + ".webp";
     const onDisk = readFileSync(path.join(dir, "thumbs", file));
     expect(isWebp(onDisk)).toBe(false);
     expect(onDisk.subarray(0, 6).toString("latin1")).toBe("RCLONE");
