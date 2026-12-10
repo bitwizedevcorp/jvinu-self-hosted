@@ -12,6 +12,25 @@ beforeAll(() => {
   delete process.env.JVINU_DATABASE_URL;
 });
 
+describe("Parquet footers", () => {
+  it("refuse to build millions of containers from a few bytes each", async () => {
+    const { CompactReader, ThriftError } = await import("../app/lib/server/data/thrift");
+    // Field 2, a list of 2,000,000 empty structs: one byte apiece.
+    const count = 2_000_000;
+    const size: number[] = [];
+    for (let n = count; ; n = Math.floor(n / 128)) {
+      if (n < 128) {
+        size.push(n);
+        break;
+      }
+      size.push((n & 0x7f) | 0x80);
+    }
+    const bytes = new Uint8Array([0x29, 0xfc, ...size, ...new Uint8Array(count), 0]);
+    expect(() => new CompactReader(bytes).readStruct()).toThrow(ThriftError);
+    expect(() => new CompactReader(bytes).readStruct()).toThrow(/too many/);
+  });
+});
+
 describe("backup and restore", () => {
   it("hand Postgres its password in the environment, never on the command line", async () => {
     const { pgConnection } = await import("../scripts/pg-connection.mjs");

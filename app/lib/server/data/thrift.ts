@@ -14,9 +14,19 @@ export class ThriftError extends Error {}
 export class ThriftTruncated extends ThriftError {}
 
 const MAX_DEPTH = 64;
+/**
+ * The most values, and of those the most structs, lists and maps, one reader decodes. Each
+ * costs one byte of input at least but a JS object or more in memory: without a budget, a
+ * 32 MiB footer of empty structs makes tens of millions of Maps. A real footer, even of a
+ * wide file with many row groups, stays far below both.
+ */
+const MAX_VALUES = 8_000_000;
+const MAX_CONTAINERS = 1_000_000;
 
 export class CompactReader {
   pos: number;
+  private values = 0;
+  private containers = 0;
 
   constructor(
     readonly buf: Uint8Array,
@@ -49,6 +59,12 @@ export class CompactReader {
     return n % 2 === 0 ? n / 2 : -(n + 1) / 2;
   }
 
+  /** Counts one decoded value, and whether it's a container, against the budget. */
+  private spend(container: boolean) {
+    if (++this.values > MAX_VALUES || (container && ++this.containers > MAX_CONTAINERS))
+      throw new ThriftError("This Thrift data holds too many values to decode.");
+  }
+
   private bytes(length: number): Uint8Array {
     if (length < 0) throw new ThriftError("Negative length.");
     if (this.pos + length > this.buf.length) throw new ThriftTruncated("Thrift data ends early.");
@@ -59,6 +75,7 @@ export class CompactReader {
 
   readStruct(depth = 0): ThriftStruct {
     if (depth > MAX_DEPTH) throw new ThriftError("Thrift data nests too deeply.");
+    this.spend(true);
     const out: ThriftStruct = new Map();
     let lastId = 0;
     for (;;) {
@@ -69,12 +86,16 @@ export class CompactReader {
       const id = delta ? lastId + delta : this.zigzag();
       lastId = id;
       // In a struct, a boolean's value is its type code.
-      if (type === 1 || type === 2) out.set(id, type === 1);
-      else out.set(id, this.value(type, depth));
+      if (type === 1 || type === 2) {
+        this.spend(false);
+        out.set(id, type === 1);
+      } else out.set(id, this.value(type, depth));
     }
   }
 
   private value(type: number, depth: number): ThriftValue {
+    // Structs count themselves in readStruct.
+    if (type !== 12) this.spend(type === 9 || type === 10 || type === 11);
     switch (type) {
       case 1:
       case 2:
