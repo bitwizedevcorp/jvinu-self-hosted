@@ -1,5 +1,5 @@
 import "server-only";
-import { CopyCancelled, eachLimit, isTaken, type MetadataChange } from "./drivers/types";
+import { CopyCancelled, eachLimit, isTaken, TRANSFER_LIMIT, type MetadataChange } from "./drivers/types";
 import { StorageUserError, type StorageDriver } from "./drivers";
 
 export type OperationItem = { key: string; kind: "file" | "folder" };
@@ -10,7 +10,7 @@ export type Operation =
   | { op: "metadata"; items: OperationItem[]; change: MetadataChange };
 
 /** Objects one operation may touch. They run as background jobs, so this is generous. */
-export const LIMITS = { delete: 100_000, transfer: 100_000 } as const;
+export const LIMITS = { delete: 100_000, transfer: TRANSFER_LIMIT } as const;
 /** Objects in flight at once within one operation. */
 export const CONCURRENCY = 8;
 

@@ -305,6 +305,20 @@ describe("Google Drive driver", () => {
     expect(google.mostInFlight()).toBeLessThanOrEqual(4);
   });
 
+  it("refuses a folder copy past the transfer limit before copying anything, however the items are spread", async () => {
+    // No one folder is over the cap; the tree as a whole is: 100 folders of 1,000, plus the folders.
+    google.setPageSize(1000);
+    const huge = add("Huge", google.files.get("id1")!.id, FOLDER);
+    for (let i = 0; i < 100; i++) {
+      const part = add(`part-${i}`, huge.id, FOLDER);
+      for (let j = 0; j < 1000; j++) add(`f${j}.txt`, part.id, "text/plain", "x");
+    }
+    const before = google.files.size;
+    await expect(driver("/Work").copy("Huge/", "Sub/Huge/")).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/100,000/) });
+    expect(google.seen.filter((request) => isCopy(request) || request === "POST /drive/v3/files")).toEqual([]);
+    expect(google.files.size).toBe(before);
+  }, 30_000);
+
   it("uploads a file larger than one upload chunk", async () => {
     const work = driver("/Work");
     const size = 8 * 1024 * 1024 + 1234;

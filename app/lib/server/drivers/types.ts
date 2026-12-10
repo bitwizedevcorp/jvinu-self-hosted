@@ -234,6 +234,9 @@ export interface StorageDriver {
   cacheCipher?: { seal(data: Uint8Array): Uint8Array; open(data: Uint8Array): Uint8Array };
 }
 
+/** Objects one copy or move may touch, whether it's planned key by key or copied as a whole folder. */
+export const TRANSFER_LIMIT = 100_000;
+
 /** A copy stopped part-way because its job was cancelled: not a failure. */
 export class CopyCancelled extends StorageUserError {
   constructor() {

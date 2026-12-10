@@ -9,6 +9,7 @@ import {
   parseContentRange,
   rangeHeader,
   StorageUserError,
+  TRANSFER_LIMIT,
   unreachable,
   unsatisfiable,
   type FolderStats,
@@ -656,40 +657,58 @@ export function googleDriveDriver(target: Target): StorageDriver {
   }
 
   /**
-   * Drive can't copy a folder: make the new one, then copy what's inside, level by level. The
-   * copy holds what the folder lists — of same-named items, the one its key opens — plus the
-   * items no key names (they can't change what a key opens), and every
-   * request of the whole tree goes through one pool, which checks for cancellation first.
+   * Drive can't copy a folder: read the whole tree, then make the new folders and copy what's
+   * inside, level by level. The copy holds what each folder lists — of same-named items, the
+   * one its key opens — plus the items no key names (they can't change what a key opens).
+   * A tree of more than `TRANSFER_LIMIT` items is refused before anything is made, as a
+   * key-by-key copy is. Every request of the whole copy goes through one pool, which checks
+   * for cancellation first.
    */
   async function copyFolder(sourceId: string, parentId: string, name: string, cancelled?: () => boolean) {
     const pool = requestPool(COPY_REQUESTS, cancelled);
     try {
-      await copyTree(sourceId, parentId, name, pool);
+      const tree = await readTree(sourceId, name, pool, { items: 0 });
+      await copyTree(tree, parentId, pool);
     } catch (error) {
       // Other branches fail with the pool's refusal: report what went wrong first.
       throw pool.failure() ?? error;
     }
   }
 
-  async function copyTree(sourceId: string, parentId: string, name: string, pool: RequestPool): Promise<void> {
-    // Read first: a folder refused for its size leaves no empty copy behind.
-    const listing = await readFolder(sourceId, FOLDER_PAGES, pool.run);
-    if (listing.truncated) {
-      const tooMany = new StorageUserError(`“${name}” holds more than ${(FOLDER_PAGES * PAGE).toLocaleString("en-US")} items in one folder, more than jvinu copies at once.`, 413);
+  type CopyTree = { name: string; files: Node[]; folders: CopyTree[] };
+
+  /** One folder and everything below it, counting every item into `seen` against the limit. */
+  async function readTree(id: string, name: string, pool: RequestPool, seen: { items: number }): Promise<CopyTree> {
+    const listing = await readFolder(id, FOLDER_PAGES, pool.run);
+    const items = [...listing.entries.map((entry) => entry.node), ...listing.unlisted];
+    seen.items += items.length;
+    const refuse = (message: string) => {
+      const tooMany = new StorageUserError(message, 413);
       pool.fail(tooMany);
       throw tooMany;
-    }
-    const made = await pool.run(() => call(() => drive.files.create({ requestBody: { name, mimeType: FOLDER, parents: [parentId] }, fields: "id" })));
-    const targetId = made.id!;
-    const items = [...listing.entries.map((entry) => entry.node), ...listing.unlisted];
-    // A folder holds no request slot while its contents copy: only requests take one.
+    };
+    if (listing.truncated) refuse(`“${name}” holds more than ${(FOLDER_PAGES * PAGE).toLocaleString("en-US")} items in one folder, more than jvinu copies at once.`);
+    if (seen.items > TRANSFER_LIMIT)
+      refuse(`That's more than ${TRANSFER_LIMIT.toLocaleString("en-US")} objects at once. Select less, or work folder by folder.`);
+    const folders: CopyTree[] = [];
     await settleAll(
-      items.map((node) =>
-        node.mimeType === FOLDER
-          ? copyTree(node.id, targetId, node.name, pool)
-          : pool.run(() => call(() => drive.files.copy({ fileId: node.id, requestBody: { name: node.name, parents: [targetId] }, fields: "id" }))),
-      ),
+      items
+        .filter((node) => node.mimeType === FOLDER)
+        .map(async (node) => void folders.push(await readTree(node.id, node.name, pool, seen))),
     );
+    return { name, files: items.filter((node) => node.mimeType !== FOLDER), folders };
+  }
+
+  async function copyTree(tree: CopyTree, parentId: string, pool: RequestPool): Promise<void> {
+    const made = await pool.run(() => call(() => drive.files.create({ requestBody: { name: tree.name, mimeType: FOLDER, parents: [parentId] }, fields: "id" })));
+    const targetId = made.id!;
+    // A folder holds no request slot while its contents copy: only requests take one.
+    await settleAll([
+      ...tree.files.map((node) =>
+        pool.run(() => call(() => drive.files.copy({ fileId: node.id, requestBody: { name: node.name, parents: [targetId] }, fields: "id" }))),
+      ),
+      ...tree.folders.map((folder) => copyTree(folder, targetId, pool)),
+    ]);
   }
 
   const noFolder = () => new StorageUserError(`No folder “${target.root}” in this Google Drive.`, 404);
