@@ -163,6 +163,17 @@ describe("delta tables", () => {
     expect(await tableInfo(driver, { root: "warehouse/sales/", format: "delta" })).toMatchObject({ version: "14", files: 2, rows: 6700 });
   });
 
+  it("refuses a log whose commits hold more actions than it replays, before parsing them all", async () => {
+    // Three bytes a line, millions of lines: each would be one parsed object kept to the end.
+    const filler = enc("{}\n".repeat(1_400_000));
+    const driver = memoryDriver({
+      "t/_delta_log/00000000000000000000.json": lines({ protocol: { minReaderVersion: 1, minWriterVersion: 2 } }, { metaData: META }),
+      "t/_delta_log/00000000000000000001.json": filler,
+      "t/_delta_log/00000000000000000002.json": filler,
+    });
+    await expect(tableInfo(driver, { root: "t/", format: "delta" })).rejects.toMatchObject({ status: 422, message: expect.stringMatching(/more than/) });
+  });
+
   it("replays a log without any checkpoint", async () => {
     const driver = memoryDriver({
       "t/_delta_log/00000000000000000000.json": lines({ protocol: { minReaderVersion: 1, minWriterVersion: 2 } }, { metaData: META }, add("a.parquet", 100, 10), add("b.parquet", 200, 20)),
