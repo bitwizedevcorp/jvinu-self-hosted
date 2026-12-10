@@ -3,6 +3,8 @@
  * but never at a cloud metadata service, however the address is written or resolved.
  */
 import dns from "node:dns";
+import { createServer, type AddressInfo } from "node:net";
+import net from "node:net";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { forbiddenAddress, forbiddenHost, guardLookups } from "../app/lib/server/egress";
@@ -44,5 +46,35 @@ describe("egress", () => {
     expect(blocked?.code).toBe("EJVINUBLOCKED");
     await expect(promisify(dns.lookup)("127.0.0.1")).resolves.toMatchObject({ address: "127.0.0.1" });
     await expect(dns.promises.lookup("localhost")).resolves.toBeTruthy();
+  });
+
+  it("refuses to connect to a metadata address written as an IP, which skips any lookup", async () => {
+    guardLookups();
+    // What a redirect to http://169.254.169.254/ would make an SDK do. Refused before any
+    // packet leaves: a short timeout stands in for "it tried".
+    const attempt = (options: net.NetConnectOpts) =>
+      new Promise<string>((resolve) => {
+        const socket = net.connect(options);
+        socket.setTimeout(1500, () => {
+          socket.destroy();
+          resolve("tried to connect");
+        });
+        socket.on("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
+        socket.on("connect", () => {
+          socket.destroy();
+          resolve("connected");
+        });
+      });
+    expect(await attempt({ host: "169.254.169.254", port: 80 })).toBe("EJVINUBLOCKED");
+    expect(await attempt({ host: "fd00:ec2::254", port: 80 })).toBe("EJVINUBLOCKED");
+    await expect(fetch("http://169.254.169.254/latest/meta-data/", { signal: AbortSignal.timeout(1500) })).rejects.toMatchObject({
+      cause: { code: "EJVINUBLOCKED" },
+    });
+
+    // Everything else still connects.
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    expect(await attempt({ host: "127.0.0.1", port: (server.address() as AddressInfo).port })).toBe("connected");
+    server.close();
   });
 });
