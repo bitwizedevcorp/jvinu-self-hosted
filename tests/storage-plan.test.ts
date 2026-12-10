@@ -12,12 +12,19 @@ import type { Access, ProvisionedBucket, StorageProvider } from "../app/lib/serv
 
 const GiB = 1024 ** 3;
 
-// The bucket's usage, as the fake driver reports it; and whether verify() succeeds.
-const usage = { bytes: 0 };
+// The bucket's usage, as the fake driver reports it: listed bytes, and the parts of uploads
+// that were started and never completed (billed, but in no listing).
+const usage = { bytes: 0, unfinished: 0 };
 vi.mock("../app/lib/server/drivers", () => ({
   driverFor: () => ({
     verify: async () => ({}),
     stats: async () => ({ objects: 1, bytes: usage.bytes, lastModified: null, truncated: false }),
+    audit: {
+      incompleteUploads: async () => ({
+        uploads: usage.unfinished ? [{ key: "big.iso", uploadId: "u1", initiated: null, bytes: usage.unfinished }] : [],
+        truncated: false,
+      }),
+    },
   }),
 }));
 
@@ -26,6 +33,8 @@ class MemoryProvider implements StorageProvider {
   created = 0;
   destroyed: string[] = [];
   access = new Map<string, Access>();
+  /** Keys made by access changes; each change takes a while, as a provider's API does. */
+  changes = 0;
   async create(orderId: string): Promise<ProvisionedBucket> {
     this.created++;
     const bucket = `jvinu-${orderId.slice(0, 12)}`;
@@ -40,6 +49,8 @@ class MemoryProvider implements StorageProvider {
     };
   }
   async setAccess(bucket: ProvisionedBucket, access: Access) {
+    this.changes++;
+    await new Promise((resolve) => setTimeout(resolve, 20));
     this.access.set(bucket.bucket, access);
     // Like B2: a new key for every change, and none at all while suspended.
     if (access === "none") return { ...bucket, credentials: { kind: "s3" as const, accessKeyId: "", secretAccessKey: "" } };
@@ -231,6 +242,32 @@ describe("buying storage", () => {
     await syncPlan({ force: true });
     expect(await planBlocks(0)).toBeNull();
     expect((await findManaged("cloud-storage"))!.credentials).toMatchObject({ accessKeyId: `003${"c".repeat(21)}` });
+  });
+
+  it("counts upload parts that were never completed towards the quota", async () => {
+    const { findOrder, measure, sellerConfig } = await seller();
+    const bucket = [...provider.access.keys()][0];
+    usage.bytes = 150 * GiB;
+    usage.unfinished = 70 * GiB;
+    await measure(sellerConfig()!, (await findOrder(orderId))!);
+    expect(provider.access.get(bucket)).toBe("read-only");
+    usage.unfinished = 0;
+    await measure(sellerConfig()!, (await findOrder(orderId))!);
+    expect(provider.access.get(bucket)).toBe("read-write");
+  });
+
+  it("changes a bucket's key once, however many measurements race", async () => {
+    const { findOrder, measure, sellerConfig } = await seller();
+    const bucket = [...provider.access.keys()][0];
+    usage.bytes = 250 * GiB;
+    const before = provider.changes;
+    const order = (await findOrder(orderId))!;
+    await Promise.all(Array.from({ length: 5 }, () => measure(sellerConfig()!, order)));
+    expect(provider.changes - before).toBe(1);
+    expect(provider.access.get(bucket)).toBe("read-only");
+    usage.bytes = 150 * GiB;
+    await measure(sellerConfig()!, (await findOrder(orderId))!);
+    expect(provider.access.get(bucket)).toBe("read-write");
   });
 
   it("cuts off all access while suspended for abuse, and restores it on resume", async () => {
