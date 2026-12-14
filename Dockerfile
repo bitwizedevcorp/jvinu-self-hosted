@@ -33,7 +33,14 @@ COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 # Backups: docker compose exec -e JVINU_BACKUP_PASSPHRASE jvinu node scripts/backup.mjs /data/backup.jvbak
 COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs scripts/pg-connection.mjs ./scripts/
-RUN mkdir -p /data && chown node:node /data
+# The server and the backup scripts need only node. npm, npx, corepack and yarn come with the
+# base image and are never run here, so they go — and with them their own dependencies'
+# vulnerabilities. So do the musl builds of DuckDB and sharp, unused on this glibc image.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+      node_modules/@duckdb/node-bindings-linux-*-musl node_modules/@img/*linuxmusl* \
+ && mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

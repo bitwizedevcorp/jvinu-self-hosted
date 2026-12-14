@@ -83,6 +83,9 @@ jobs:
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          # The digest names an index (the image plus its SBOM and provenance); Trivy would
+          # look in it for linux/amd64 whatever this runner is.
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
         with:
           image-ref: ${{ env.GHCR_IMAGE }}@${{ steps.build.outputs.digest }}
           scanners: vuln
