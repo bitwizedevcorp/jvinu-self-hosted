@@ -24,13 +24,43 @@ Licensed under the [GNU AGPL-3.0](LICENSE).
 
 ## Install with Docker
 
+The image is `ghcr.io/bitwizedevcorp/jvinu`, for linux/amd64 and linux/arm64 (Apple
+Silicon, Raspberry Pi, ARM servers). Tags: `1.2.3` exactly, `1.2` and `1` for fixes and
+features, `latest`, and `edge` from the main branch. Pin a version on a server you care about.
+
+**Try it in 30 seconds:**
+
 ```bash
-cp .env.example .env
-# set JVINU_SECRET (openssl rand -base64 48)
-docker compose up -d                       # http://localhost:3000 — the app is at /dashboard
-docker compose --profile storage up -d     # …plus your own storage, connected as "My storage"
-docker compose --profile floci up -d       # …or S3/Azure/GCS/OCI emulators to try it on
+docker run -d --name jvinu -p 3000:3000 -v jvinu-data:/data \
+  -e JVINU_SECRET="$(openssl rand -base64 48)" ghcr.io/bitwizedevcorp/jvinu:1
 ```
+
+That secret encrypts the credentials you save, and this command doesn't keep it anywhere:
+for a real install, use compose, which keeps it in `.env`.
+
+**Recommended, with compose:** download the bundle from the
+[latest release](https://github.com/bitwizedevcorp/jvinu-self-hosted/releases/latest):
+
+```bash
+curl -fsSL https://github.com/bitwizedevcorp/jvinu-self-hosted/releases/latest/download/jvinu-compose.tar.gz | tar -xz
+cd jvinu && cp .env.example .env           # set JVINU_SECRET (openssl rand -base64 48)
+docker compose up -d                       # http://localhost:3000 — the app is at /dashboard
+```
+
+**With your own storage** (turn this machine into S3 storage, connected as "My storage"):
+
+```bash
+docker compose --profile storage up -d     # see docs/run-your-own-storage.md
+```
+
+To upgrade, set `JVINU_VERSION` in `.env` if you pinned one, then
+`docker compose pull && docker compose up -d`. In a clone of this repository, the same
+commands build the image from source instead, and `--profile floci` adds S3/Azure/GCS/OCI
+emulators to try it on.
+
+Images are signed with [cosign](https://docs.sigstore.dev/) and carry an SBOM; each
+release's notes show how to verify one. jvinu sends no telemetry and never checks for
+updates by itself.
 
 Then open it: the first sign-in asks you to choose the admin password. It also asks for a
 one-time setup code, which the server prints in its log (`docker compose logs jvinu`) with
@@ -385,3 +415,10 @@ rather than resuming them.
 jvinu is free software under the [GNU Affero General Public License v3.0](LICENSE). You may
 run, study, change and share it; if you run a modified version as a network service, you must
 offer its source to the people using it.
+
+The name "jvinu" and its logo aren't covered by the licence: a modified version needs its own
+name. See [TRADEMARKS.md](TRADEMARKS.md) for what's fine without asking.
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Contributors sign a short
+[Contributor License Agreement](CLA.md) once; they keep their copyright, and every open
+version of jvinu stays AGPL.

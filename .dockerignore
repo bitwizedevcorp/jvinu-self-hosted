@@ -8,3 +8,4 @@ npm-debug.log*
 *.tsbuildinfo
 Dockerfile
 docker-compose.yml
+.github
