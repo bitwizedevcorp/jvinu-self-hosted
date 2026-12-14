@@ -9,7 +9,7 @@ can't use the AGPL).
 
 **You keep the copyright in your contribution.** You give a licence; you don't give it away.
 
-"**Maintainer**" means [LEGAL NAME], who owns and maintains the jvinu project, and anyone the
+"**Maintainer**" means Bitwize Development, who owns and maintains the jvinu project, and anyone the
 project is later transferred to. "**Contribution**" means any code, documentation or other
 work you submit to the jvinu repository, by pull request or otherwise, that the Maintainer
 includes in jvinu.
