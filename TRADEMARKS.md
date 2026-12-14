@@ -2,7 +2,7 @@
 
 jvinu's **code** is free software under the [AGPL-3.0](LICENSE). The **name "jvinu"** and the
 **jvinu logo** (in [docs/brand/](docs/brand/)) are not covered by that licence: they belong to
-[LEGAL NAME], and they're how people know an install or a service is the real thing.
+Bitwize Development, and they're how people know an install or a service is the real thing.
 
 ## What's fine, without asking
 
@@ -28,5 +28,5 @@ asks that it doesn't carry our name.
 
 ## Asking
 
-For anything not covered here, open an issue or write to [CONTACT EMAIL]. Most reasonable
+For anything not covered here, open an issue or write to contact@jvinu.com. Most reasonable
 requests are a quick yes.
