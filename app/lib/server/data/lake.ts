@@ -1,5 +1,6 @@
 import "server-only";
 import { writeFile } from "node:fs/promises";
+import { onConnectionChange } from "../connection-changes";
 import { StorageUserError, type StorageDriver } from "../drivers/types";
 import { readPrefix } from "./bytes";
 import { duckProblem, literal, withDuck, type Duck } from "./duck";
@@ -34,6 +35,8 @@ const cache = new Map<string, { at: number; value: LakeRoot | null }>();
 export function forgetTables(scope: string) {
   for (const key of cache.keys()) if (key.startsWith(`${scope}|`)) cache.delete(key);
 }
+// The scope is the connection id: any write through driverFor forgets that connection's tables.
+onConnectionChange(forgetTables);
 
 async function hasIcebergMetadata(driver: StorageDriver, metadata: string): Promise<boolean> {
   let token: string | undefined;
@@ -294,17 +297,34 @@ function recordsOf(add: NonNullable<DeltaAction["add"]>): number | null {
   }
 }
 
+/**
+ * The most actions, across every commit read, that one replay parses and keeps. Each line can
+ * be a few bytes on storage but an object in memory until the replay ends; a real log between
+ * checkpoints holds far fewer.
+ */
+const MAX_ACTIONS = 1_000_000;
+
+const tooManyActions = () =>
+  new StorageUserError(`This Delta log holds more than ${MAX_ACTIONS.toLocaleString("en-US")} actions since its last checkpoint, more than jvinu reads.`, 422);
+
+/** The number of lines in a commit, counted before anything is split or parsed. */
+function lineCount(text: string): number {
+  let lines = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) lines += 1;
+  return lines;
+}
+
 function parseActions(text: string): DeltaAction[] {
-  return text
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => {
-      try {
-        return JSON.parse(line) as DeltaAction;
-      } catch {
-        return {};
-      }
-    });
+  const actions: DeltaAction[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      actions.push(JSON.parse(line) as DeltaAction);
+    } catch {
+      // Not an action: nothing to keep.
+    }
+  }
+  return actions;
 }
 
 /** Spark's JSON type names as one compact line: struct<a: int>, array<string>, map<string, long>. */
@@ -388,11 +408,14 @@ async function findCheckpoint(
 /** Commit JSON files from `from` upward, until one doesn't exist. */
 async function commitsFrom(driver: StorageDriver, log: string, from: number, limit = 1000): Promise<{ version: number; actions: DeltaAction[] }[]> {
   const out: { version: number; actions: DeltaAction[] }[] = [];
+  let lines = 0;
   for (let base = from; out.length < limit; base += 8) {
     const batch = await Promise.all(Array.from({ length: 8 }, (_, i) => readText(driver, `${log}${pad(base + i)}.json`)));
     for (let i = 0; i < batch.length; i++) {
       const text = batch[i];
       if (text === null) return out;
+      lines += lineCount(text);
+      if (lines > MAX_ACTIONS) throw tooManyActions();
       out.push({ version: base + i, actions: parseActions(text) });
     }
   }
@@ -451,8 +474,12 @@ async function deltaInfo(driver: StorageDriver, table: LakeRoot): Promise<LakeTa
   const byVersion = new Map(commits.map((commit) => [commit.version, commit.actions]));
   const wanted = Array.from({ length: Math.min(HISTORY, latest + 1) }, (_, i) => latest - i).filter((v) => !byVersion.has(v));
   const older = await Promise.all(wanted.map((v) => readText(driver, `${log}${pad(v)}.json`).catch(() => null)));
+  // Best effort, within the same budget as the replay: a commit past it is left out of history.
+  let historyLines = 0;
   wanted.forEach((v, i) => {
-    if (older[i] !== null) byVersion.set(v, parseActions(older[i]!));
+    if (older[i] === null) return;
+    historyLines += lineCount(older[i]!);
+    if (historyLines <= MAX_ACTIONS) byVersion.set(v, parseActions(older[i]!));
   });
   const history = [...byVersion.entries()]
     .sort(([a], [b]) => b - a)

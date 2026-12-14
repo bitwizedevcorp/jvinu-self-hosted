@@ -161,10 +161,12 @@ function fromRow(row: Row): Order {
   };
 }
 
-async function load(id: string): Promise<Order | null> {
+/** One order as it's stored now, or null. */
+export async function findOrder(id: string): Promise<Order | null> {
   const row = await (await db()).get<Row>(`select * from storage_orders where id = ?`, [id]);
   return row ? fromRow(row) : null;
 }
+const load = findOrder;
 
 /** The order a buyer's token names, or null. The token is "<order id>.<secret>". */
 export async function orderForToken(token: string): Promise<Order | null> {
@@ -374,24 +376,61 @@ export function accessFor(order: Pick<Order, "status" | "blocks" | "usedBytes"> 
   return order.usedBytes > quotaOf(order.blocks) * QUOTA_SLACK ? "read-only" : "read-write";
 }
 
+/** Access changes in progress, per order: one at a time, each after the one before. */
+const enforcing = new Map<string, Promise<unknown>>();
+
+/**
+ * Gives the bucket's key the access the order calls for. One change at a time per order, each
+ * deciding from the order as it's stored by then: on B2 a change makes a new key and deletes
+ * the old one, so two at once would each make a key and leave one of them untracked, alive
+ * through any later read-only or suspension.
+ */
 async function enforce(config: SellerConfig, order: Order): Promise<Order> {
   if (!order.target) return order;
-  const wanted = accessFor(order);
-  if (order.access === wanted) return order;
-  const target = await config.provider().setAccess(order.target, wanted);
-  await save(order.id, { target: sealTarget(target, order.id), access: wanted });
-  console.info(`[store] order ${order.id}: ${wanted}`);
-  return (await load(order.id))!;
+  const previous = enforcing.get(order.id) ?? Promise.resolve();
+  const turn = previous.catch(() => {}).then(async () => {
+    const latest = (await load(order.id)) ?? order;
+    if (!latest.target) return latest;
+    const wanted = accessFor(latest);
+    if (latest.access === wanted) return latest;
+    const target = await config.provider().setAccess(latest.target, wanted);
+    await save(order.id, { target: sealTarget(target, order.id), access: wanted });
+    console.info(`[store] order ${order.id}: ${wanted}`);
+    return (await load(order.id))!;
+  });
+  enforcing.set(order.id, turn);
+  try {
+    return await turn;
+  } finally {
+    if (enforcing.get(order.id) === turn) enforcing.delete(order.id);
+  }
 }
 
 /* ---- Usage and clean-up ----------------------------------------------------------- */
 
-/** Totals the bucket by listing it (up to 10 million objects). */
+/**
+ * Bytes held in uploads that were started and never completed: billed like any storage, and
+ * in no listing. Uploads too many to size each count as the average of those that were.
+ */
+async function unfinishedBytes(driver: ReturnType<typeof driverFor>): Promise<number> {
+  if (!driver.audit) return 0;
+  const { uploads } = await driver.audit.incompleteUploads();
+  const sized = uploads.filter((upload) => upload.bytes !== null);
+  const known = sized.reduce((sum, upload) => sum + upload.bytes!, 0);
+  return known + (sized.length ? (known / sized.length) * (uploads.length - sized.length) : 0);
+}
+
+/**
+ * Totals the bucket by listing it (up to 10 million objects), plus the parts of uploads never
+ * completed: the buyer's key can stage those too, and the seller pays for them.
+ */
 export async function measure(config: SellerConfig, order: Order): Promise<Order> {
   // A suspended bucket has no working key to count it with.
   if (!order.target || order.access === "none") return enforce(config, order);
-  const stats = await driverFor(order.target).stats("", 10_000);
-  await save(order.id, { used_bytes: stats.bytes, measured_at: new Date().toISOString() });
+  const driver = driverFor(order.target);
+  const stats = await driver.stats("", 10_000);
+  const unfinished = await unfinishedBytes(driver);
+  await save(order.id, { used_bytes: stats.bytes + Math.round(unfinished), measured_at: new Date().toISOString() });
   const measured = (await load(order.id))!;
   await notifyUsage(measured);
   return enforce(config, measured);

@@ -108,20 +108,43 @@ export function scanAvro(bytes: Uint8Array): AvroScan {
 
 type Callback = (error: Error | null, result?: Buffer) => void;
 
-const codecs: Record<string, (buffer: Buffer, cb: Callback) => void> = {
-  null: (buffer, cb) => cb(null, buffer),
-  deflate: (buffer, cb) => zlib.inflateRaw(buffer, cb),
-  // Avro's snappy blocks end in a CRC32 of the uncompressed data.
-  snappy: (buffer, cb) => {
-    try {
-      cb(null, Buffer.from(SnappyJS.uncompress(buffer.subarray(0, buffer.length - 4))));
-    } catch (error) {
-      cb(error as Error);
-    }
-  },
-};
-const zstd = (zlib as unknown as { zstdDecompress?: (buffer: Buffer, cb: Callback) => void }).zstdDecompress;
-if (zstd) codecs.zstandard = (buffer, cb) => zstd(buffer, cb);
+/**
+ * The most one block may hold once decompressed. A preview reads a few MiB from storage, but
+ * compression can multiply that a thousandfold: past this, the block isn't decompressed.
+ */
+const MAX_BLOCK = 32 * 1024 * 1024;
+const tooBig = () =>
+  new StorageUserError(`A block in this Avro file expands to more than ${MAX_BLOCK / 1024 / 1024} MiB, more than a preview decompresses.`, 422);
+const zstd = (zlib as unknown as { zstdDecompress?: (buffer: Buffer, options: zlib.ZlibOptions, cb: Callback) => void }).zstdDecompress;
+/** The codec names this preview decodes. */
+const CODECS = ["null", "deflate", "snappy", ...(zstd ? ["zstandard"] : [])];
+
+/**
+ * The block codecs for one decode, each refusing to decompress past MAX_BLOCK. avsc reports a
+ * codec's failure without its message, so `overflowed` says when that was the reason.
+ */
+function cappedCodecs(overflowed: () => void): Record<string, (buffer: Buffer, cb: Callback) => void> {
+  /** zlib's error when output passes maxOutputLength. */
+  const zlibDone = (cb: Callback): Callback => (error, result) => {
+    if (error && /maxOutputLength|RangeError|Cannot create a Buffer/i.test(`${(error as NodeJS.ErrnoException).code} ${error.name} ${error.message}`)) overflowed();
+    cb(error, result);
+  };
+  const codecs: Record<string, (buffer: Buffer, cb: Callback) => void> = {
+    null: (buffer, cb) => cb(null, buffer),
+    deflate: (buffer, cb) => zlib.inflateRaw(buffer, { maxOutputLength: MAX_BLOCK }, zlibDone(cb)),
+    // Avro's snappy blocks end in a CRC32 of the uncompressed data.
+    snappy: (buffer, cb) => {
+      try {
+        cb(null, Buffer.from(SnappyJS.uncompress(buffer.subarray(0, buffer.length - 4), MAX_BLOCK)));
+      } catch (error) {
+        if (/length|exceed/i.test((error as Error).message)) overflowed();
+        cb(error as Error);
+      }
+    },
+  };
+  if (zstd) codecs.zstandard = (buffer, cb) => zstd(buffer, { maxOutputLength: MAX_BLOCK }, zlibDone(cb));
+  return codecs;
+}
 
 /** Longs as BigInt: Avro longs routinely exceed JavaScript's safe integers (nanosecond times, ids). */
 const BigLong = avro.types.LongType.__with({
@@ -144,9 +167,10 @@ const longsAsBigInt = (schema: unknown) =>
 /** The first `limit` records of the complete blocks in `bytes`. */
 export async function decodeAvro(bytes: Uint8Array, limit: number): Promise<unknown[]> {
   const scan = scanAvro(bytes);
-  if (!(scan.codec in codecs)) throw new StorageUserError(`This Avro file uses the “${scan.codec}” codec, which can't be previewed.`, 422);
+  if (!CODECS.includes(scan.codec)) throw new StorageUserError(`This Avro file uses the “${scan.codec}” codec, which can't be previewed.`, 422);
+  let overflow = false;
   const decoder = new avro.streams.BlockDecoder({
-    codecs,
+    codecs: cappedCodecs(() => (overflow = true)),
     parseHook: (schema: avro.Schema) => avro.Type.forSchema(schema, { typeHook: longsAsBigInt as never }),
   });
   const records: unknown[] = [];
@@ -162,7 +186,9 @@ export async function decodeAvro(bytes: Uint8Array, limit: number): Promise<unkn
     });
     decoder.on("end", resolve);
     decoder.on("close", resolve);
-    decoder.on("error", (error: Error) => reject(new StorageUserError(`Couldn't decode this Avro file: ${error.message.slice(0, 160)}`, 422)));
+    decoder.on("error", (error: Error) =>
+      reject(overflow ? tooBig() : new StorageUserError(`Couldn't decode this Avro file: ${error.message.slice(0, 160)}`, 422)),
+    );
     source.pipe(decoder);
   });
   return records;

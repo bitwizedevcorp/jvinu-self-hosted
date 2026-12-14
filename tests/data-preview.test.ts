@@ -287,4 +287,19 @@ describe("avro previews", () => {
   it("refuses a file that isn't Avro", async () => {
     await expect(previewData(memoryDriver({ "x.avro": "hello" }), "x.avro")).rejects.toThrow(/doesn't look like an Avro file/);
   });
+
+  it("refuses a block that would expand past the preview's memory, rather than inflating it", async () => {
+    // A few KiB on disk; 48 MiB once inflated.
+    const type = avro.Type.forSchema({ type: "record", name: "Blob", fields: [{ name: "b", type: "bytes" }] });
+    const encoder = new avro.streams.BlockEncoder(type, { codec: "deflate" });
+    const chunks: Buffer[] = [];
+    encoder.on("data", (chunk: Buffer) => chunks.push(chunk));
+    const done = new Promise((resolve) => encoder.on("end", resolve));
+    encoder.write({ b: Buffer.alloc(48 * 1024 * 1024) });
+    encoder.end();
+    await done;
+    const bytes = new Uint8Array(Buffer.concat(chunks));
+    expect(bytes.length).toBeLessThan(1024 * 1024);
+    await expect(previewData(memoryDriver({ "bomb.avro": bytes }), "bomb.avro")).rejects.toThrow(/expands to more than/);
+  });
 });

@@ -7,8 +7,8 @@ import type { StorageDriver } from "./drivers";
 
 /**
  * Thumbnails: a 512 px WebP per image, made once from the original and kept on disk under
- * JVINU_DATA_DIR/thumbs, keyed by connection + key + version (the object's ETag), so a
- * changed file gets a new one. The cache has a size cap (JVINU_THUMB_CACHE_MB, default
+ * JVINU_DATA_DIR/thumbs, keyed by connection + key + version (the object's ETag, as the
+ * provider says — never the version a request names), so a changed file gets a new one. The cache has a size cap (JVINU_THUMB_CACHE_MB, default
  * 1 GB) and evicts what was used least recently. A file that can't be thumbnailed is
  * remembered too, so its original isn't downloaded again just to fail again. For an
  * encrypted connection the cached file is sealed with the connection's own key, so a copy
@@ -25,6 +25,11 @@ const capBytes = () => Math.max(1, Number(process.env.JVINU_THUMB_CACHE_MB || 10
 const directory = () => path.join(dataDir(), "thumbs");
 
 type Entry = { size: number; used: number };
+/**
+ * What one cached file counts for against the cap: its size, but at least a disk block, so
+ * the empty markers for files that can't be thumbnailed are evicted like the rest.
+ */
+const weigh = (size: number) => Math.max(size, 4096);
 let index: Promise<Map<string, Entry>> | null = null;
 let total = 0;
 
@@ -39,7 +44,7 @@ function loadIndex(): Promise<Map<string, Entry>> {
       try {
         const info = await stat(path.join(dir, name));
         entries.set(name, { size: info.size, used: info.mtimeMs });
-        total += info.size;
+        total += weigh(info.size);
       } catch {
         // Gone between readdir and stat.
       }
@@ -67,9 +72,9 @@ async function put(file: string, data: Buffer) {
   await writeFile(temporary, data);
   await rename(temporary, target);
   const previous = entries.get(file);
-  if (previous) total -= previous.size;
+  if (previous) total -= weigh(previous.size);
   entries.set(file, { size: data.length, used: Date.now() });
-  total += data.length;
+  total += weigh(data.length);
   await evict(entries);
 }
 
@@ -82,7 +87,7 @@ async function evict(entries: Map<string, Entry>) {
     if (total <= cap * 0.9) break;
     await unlink(path.join(directory(), file)).catch(() => {});
     entries.delete(file);
-    total -= entry.size;
+    total -= weigh(entry.size);
   }
 }
 
@@ -145,7 +150,35 @@ const inFlight = new Map<string, Promise<Buffer | null>>();
  */
 export async function thumbnailFor(driver: StorageDriver, connectionId: string, key: string, version: string): Promise<Buffer | null> {
   const entries = await loadIndex();
-  const name = nameOf(connectionId, key, version);
+  // Only versions the provider named were ever cached, so a hit needs no lookup.
+  const cached = await fromCache(driver, entries, nameOf(connectionId, key, version));
+  if (cached !== undefined) return cached;
+  // Otherwise the provider says which version this is: a request can't make up new ones,
+  // each a fresh download of the original.
+  const found = await driver.findFile(key);
+  if (!found) return null;
+  const name = nameOf(connectionId, key, found.etag ?? `${found.size}:${found.lastModified ?? ""}`);
+  const again = await fromCache(driver, entries, name);
+  if (again !== undefined) return again;
+
+  const cipher = driver.cacheCipher;
+  let pending = inFlight.get(name);
+  if (!pending) {
+    pending = (async () => {
+      const source = await readAll(driver, key, MAX_SOURCE_BYTES);
+      const thumb = source ? await slot(() => render(source)) : null;
+      // Remember failures as an empty marker: the original isn't fetched again for nothing.
+      const stored = thumb && cipher ? Buffer.from(cipher.seal(thumb)) : thumb;
+      await put(stored ? `${name}.webp` : `${name}.none`, stored ?? Buffer.alloc(0));
+      return thumb;
+    })().finally(() => inFlight.delete(name));
+    inFlight.set(name, pending);
+  }
+  return pending;
+}
+
+/** A cached thumbnail, null for a remembered failure, undefined when there's nothing cached. */
+async function fromCache(driver: StorageDriver, entries: Map<string, Entry>, name: string): Promise<Buffer | null | undefined> {
   const cipher = driver.cacheCipher;
   if (entries.has(`${name}.webp`)) {
     try {
@@ -160,20 +193,7 @@ export async function thumbnailFor(driver: StorageDriver, connectionId: string, 
     void touch(entries, `${name}.none`);
     return null;
   }
-
-  let pending = inFlight.get(name);
-  if (!pending) {
-    pending = (async () => {
-      const source = await readAll(driver, key, MAX_SOURCE_BYTES);
-      const thumb = source ? await slot(() => render(source)) : null;
-      // Remember failures as an empty marker: the original isn't fetched again for nothing.
-      const stored = thumb && cipher ? Buffer.from(cipher.seal(thumb)) : thumb;
-      await put(stored ? `${name}.webp` : `${name}.none`, stored ?? Buffer.alloc(0));
-      return thumb;
-    })().finally(() => inFlight.delete(name));
-    inFlight.set(name, pending);
-  }
-  return pending;
+  return undefined;
 }
 
 /** For tests and diagnostics: what the cache holds now. */

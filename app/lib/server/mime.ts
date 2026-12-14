@@ -12,8 +12,18 @@ const MIME: Record<string, string> = {
 /** A content type from the file name, for stores that keep none (or a useless one). */
 export const mimeOf = (key: string): string | undefined => MIME[key.split(".").pop()?.toLowerCase() ?? ""];
 
-/** The stored type unless it's missing or the generic octet-stream; then the name decides. */
+/** One media type, with parameters if any: "type/subtype; a=b". A list ("a/b, c/d") isn't one. */
+const SINGLE_TYPE = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+(\s*;[^,]*)?$/;
+
+/**
+ * The stored type unless it's missing, the generic octet-stream, or not a single media type
+ * (a browser could act on any type in a list); then the name decides.
+ */
 export function effectiveType(key: string, stored?: string): string {
-  if (stored && !/^(application\/octet-stream|binary\/octet-stream)\b/i.test(stored)) return stored;
-  return mimeOf(key) ?? stored ?? "application/octet-stream";
+  const usable = stored && SINGLE_TYPE.test(stored.trim()) ? stored : undefined;
+  if (usable && !/^(application\/octet-stream|binary\/octet-stream)\b/i.test(usable)) return usable;
+  return mimeOf(key) ?? usable ?? "application/octet-stream";
 }
+
+/** Is this exactly a PDF's type: "application/pdf", parameters allowed, nothing else? */
+export const isPdf = (type: string) => SINGLE_TYPE.test(type.trim()) && type.split(";")[0].trim().toLowerCase() === "application/pdf";

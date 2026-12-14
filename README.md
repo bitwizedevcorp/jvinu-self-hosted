@@ -11,7 +11,7 @@
 
 A self-hosted, Finder-like interface for browsing, previewing, querying and managing files across object storage:
 Amazon S3, Azure Blob Storage, Google Cloud Storage, Oracle Cloud, Cloudflare R2, Wasabi,
-Backblaze B2, DigitalOcean Spaces, Dropbox and OneDrive — plus MinIO, local emulators such as Floci,
+Backblaze B2, DigitalOcean Spaces, Dropbox, OneDrive and Google Drive — plus MinIO, local emulators such as Floci,
 and an optional storage server of your own.
 
 Credentials are encrypted in jvinu's database and only ever used on the server; the browser
@@ -24,13 +24,43 @@ Licensed under the [GNU AGPL-3.0](LICENSE).
 
 ## Install with Docker
 
+The image is `ghcr.io/bitwizedevcorp/jvinu`, for linux/amd64 and linux/arm64 (Apple
+Silicon, Raspberry Pi, ARM servers). Tags: `1.2.3` exactly, `1.2` and `1` for fixes and
+features, `latest`, and `edge` from the main branch. Pin a version on a server you care about.
+
+**Try it in 30 seconds:**
+
 ```bash
-cp .env.example .env
-# set JVINU_SECRET (openssl rand -base64 48)
-docker compose up -d                       # http://localhost:3000 — the app is at /dashboard
-docker compose --profile storage up -d     # …plus your own storage, connected as "My storage"
-docker compose --profile floci up -d       # …or S3/Azure/GCS/OCI emulators to try it on
+docker run -d --name jvinu -p 3000:3000 -v jvinu-data:/data \
+  -e JVINU_SECRET="$(openssl rand -base64 48)" ghcr.io/bitwizedevcorp/jvinu:1
 ```
+
+That secret encrypts the credentials you save, and this command doesn't keep it anywhere:
+for a real install, use compose, which keeps it in `.env`.
+
+**Recommended, with compose:** download the bundle from the
+[latest release](https://github.com/bitwizedevcorp/jvinu-self-hosted/releases/latest):
+
+```bash
+curl -fsSL https://github.com/bitwizedevcorp/jvinu-self-hosted/releases/latest/download/jvinu-compose.tar.gz | tar -xz
+cd jvinu && cp .env.example .env           # set JVINU_SECRET (openssl rand -base64 48)
+docker compose up -d                       # http://localhost:3000 — the app is at /dashboard
+```
+
+**With your own storage** (turn this machine into S3 storage, connected as "My storage"):
+
+```bash
+docker compose --profile storage up -d     # see docs/run-your-own-storage.md
+```
+
+To upgrade, set `JVINU_VERSION` in `.env` if you pinned one, then
+`docker compose pull && docker compose up -d`. In a clone of this repository, the same
+commands build the image from source instead, and `--profile floci` adds S3/Azure/GCS/OCI
+emulators to try it on.
+
+Images are signed with [cosign](https://docs.sigstore.dev/) and carry an SBOM; each
+release's notes show how to verify one. jvinu sends no telemetry and never checks for
+updates by itself.
 
 Then open it: the first sign-in asks you to choose the admin password. It also asks for a
 one-time setup code, which the server prints in its log (`docker compose logs jvinu`) with
@@ -123,6 +153,7 @@ the connection's ID. They're never sent back to the page.
 | DigitalOcean Spaces | datacenter, access key, secret | presigned |
 | Dropbox | a folder (`/` for everything), app key, one-time access code | served through the app |
 | OneDrive | a folder (`/` for everything), application (client) ID, sign-in code | served through the app |
+| Google Drive | a folder (`/` for everything), OAuth client ID and secret, sign-in code | served through the app |
 
 R2, Wasabi, B2 and Spaces use the S3 API with an endpoint the server builds from the account
 ID or region. Share links last 15 minutes to 7 days, chosen per browser under **Copy Link**.
@@ -157,9 +188,37 @@ OneDrive recycle bin. Folder totals and analytics walk the tree folder by folder
 recursive listing), so deep trees take longer than on S3; OneNote notebooks and items shared from
 other drives aren't listed.
 
+### Google Drive
+
+"My Drive" of one Google account, through the Drive API. In [Google Cloud](https://console.cloud.google.com):
+
+1. Pick or create a project and enable the **Google Drive API** (APIs & Services → Library).
+2. Set up the **OAuth consent screen**. While its publishing status is **Testing**, add your Google
+   account under **Test users**; Google then expires its sign-ins after 7 days, so publish the app
+   (it can stay unverified for your own use) to keep a connection working.
+3. Under **Credentials**, create an **OAuth client ID** of type **Web application**, and add this
+   server's sign-in page as an **Authorized redirect URI**: the address you open jvinu at, followed by
+   `/connect/google-drive` (for example `https://storage.example.com/connect/google-drive`, or
+   `http://localhost:3000/connect/google-drive` on your own machine).
+
+In Connect Provider, enter the client ID and secret, click **Sign in with Google**, approve, and
+paste the code the page shows into **Sign-in code**, then click **Connect**. It's the
+authorization-code flow with PKCE: the code is useless without the verifier, which never leaves
+the form. The server keeps, sealed, only the client ID, secret and a refresh token.
+
+With **Read-only** ticked, jvinu asks Google for read-only access (`drive.readonly`), so Google
+itself refuses any change, whatever jvinu sends. Such a connection stays read-only: to make
+changes, connect it again with Read-only off, which asks for full access (`drive`). The server
+goes by what Google actually granted, not by what was asked for.
+
+Google Docs, Sheets, Slides and Drawings are listed with `.pdf` added and open as a PDF export.
+Deleted items go to the Drive bin. Two things Drive allows that paths can't show are left out:
+names containing `/`, and a second file of the same name in the same folder (the oldest is shown).
+Folder totals walk the tree folder by folder; shared drives and "Shared with me" aren't listed.
+
 ### Testing with Floci
 
-Every provider except Dropbox and OneDrive has **Use Floci defaults** in the connect dialog. Start the
+Every provider except Dropbox, OneDrive and Google Drive has **Use Floci defaults** in the connect dialog. Start the
 emulators with `docker compose --profile floci up -d` (or `floci start`, `floci az start`,
 `floci gcp start`, `floci oci start`); the bucket must already exist. Floci doesn't verify keys
 or signatures, so credential errors can only be tested against the real clouds.
@@ -356,3 +415,10 @@ rather than resuming them.
 jvinu is free software under the [GNU Affero General Public License v3.0](LICENSE). You may
 run, study, change and share it; if you run a modified version as a network service, you must
 offer its source to the people using it.
+
+The name "jvinu" and its logo aren't covered by the licence: a modified version needs its own
+name. See [TRADEMARKS.md](TRADEMARKS.md) for what's fine without asking.
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Contributors sign a short
+[Contributor License Agreement](CLA.md) once; they keep their copyright, and every open
+version of jvinu stays AGPL.

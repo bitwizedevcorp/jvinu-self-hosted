@@ -1,16 +1,16 @@
 import "server-only";
 import dns from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
-import { BlockList, isIP } from "node:net";
+import net, { BlockList, isIP } from "node:net";
 import { promisify } from "node:util";
 
 /**
  * Where this server never connects. A custom endpoint may name any host (an emulator on
  * localhost, a NAS on the LAN), but not a link-local address: that's where cloud metadata
  * services hand out the machine's own credentials (169.254.169.254 on AWS, Azure, Google
- * Cloud and Oracle). Checked twice: when an endpoint is saved, and for every address a
- * hostname resolves to when a connection is made, so DNS can't point a harmless-looking
- * name there.
+ * Cloud and Oracle). Checked when an endpoint is saved, for every address a hostname
+ * resolves to, so DNS can't point a harmless-looking name there, and for every socket that
+ * connects to an address written out (a redirect to http://169.254.169.254/ needs no lookup).
  */
 const BLOCKED = new BlockList();
 BLOCKED.addSubnet("169.254.0.0", 16, "ipv4"); // link-local: AWS/Azure/GCP/OCI metadata, ECS task credentials
@@ -55,11 +55,44 @@ function refusal(hostname: string, address: string): NodeJS.ErrnoException {
   });
 }
 
+/** The host a Socket#connect call is for, however it was called; undefined for a pipe or a port alone. */
+function hostOf(args: unknown[]): string | undefined {
+  let first = args[0];
+  // Node's own callers pass their already-normalised [options, callback].
+  if (Array.isArray(first)) first = first[0];
+  if (first && typeof first === "object") {
+    const options = first as { host?: unknown; path?: unknown };
+    return typeof options.host === "string" && options.path === undefined ? options.host : undefined;
+  }
+  return typeof args[1] === "string" ? args[1] : undefined;
+}
+
 /**
- * Checks every address a hostname resolves to before anything connects to it. Installed
- * once at startup, process-wide: every SDK's sockets look hosts up through dns.lookup.
+ * Refuses a socket connecting to a metadata address that's written out: Node connects to an
+ * IP straight away, without dns.lookup, so the lookup guard never sees it. Every client
+ * (net, tls, http, fetch) connects through Socket#connect.
+ */
+function guardSockets(): void {
+  const proto = net.Socket.prototype as net.Socket & { [GUARDED]?: true };
+  if (proto[GUARDED]) return;
+  const connect = proto.connect;
+  proto.connect = function (this: net.Socket, ...args: unknown[]) {
+    const host = hostOf(args)?.replace(/^\[(.*)\]$/, "$1");
+    if (host && isIP(host) && forbiddenAddress(host)) {
+      process.nextTick(() => this.destroy(refusal(host, host)));
+      return this;
+    }
+    return (connect as (...a: unknown[]) => net.Socket).apply(this, args);
+  } as typeof proto.connect;
+  proto[GUARDED] = true;
+}
+
+/**
+ * Checks every address a hostname resolves to before anything connects to it, and every
+ * address written out as a socket connects. Installed once at startup, process-wide.
  */
 export function guardLookups(): void {
+  guardSockets();
   const original = dns.lookup as unknown as ((hostname: string, options: unknown, callback: Callback) => void) & { [GUARDED]?: true };
   if (original[GUARDED]) return;
 

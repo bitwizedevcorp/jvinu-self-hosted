@@ -2,21 +2,26 @@
 
 # jvinu — self-hosted storage viewer. Multi-stage: deps → build → a small runtime
 # holding only Next's standalone server. Node 22 for the built-in node:sqlite.
+#
+# Debian slim, not Alpine: DuckDB's and sharp's prebuilt native binaries are made for glibc
+# first, and the musl ones are where the surprises are. Built for linux/amd64 and
+# linux/arm64, each on its own architecture (.github/workflows/release.yml), never emulated.
 ARG NODE_VERSION=22
+ARG BASE=trixie-slim
 
-FROM node:${NODE_VERSION}-alpine AS deps
+FROM node:${NODE_VERSION}-${BASE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev
 
-FROM node:${NODE_VERSION}-alpine AS build
+FROM node:${NODE_VERSION}-${BASE} AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
-FROM node:${NODE_VERSION}-alpine AS runtime
+FROM node:${NODE_VERSION}-${BASE} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
@@ -27,7 +32,7 @@ COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 # Backups: docker compose exec -e JVINU_BACKUP_PASSPHRASE jvinu node scripts/backup.mjs /data/backup.jvbak
-COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs ./scripts/
+COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs scripts/pg-connection.mjs ./scripts/
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]

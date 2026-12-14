@@ -3,6 +3,12 @@
 #   cp .env.example .env    # then set JVINU_SECRET; the first sign-in chooses the password
 #   docker compose up -d
 #
+# In a clone of the repository this builds the image from source. The compose bundle on each
+# GitHub release (jvinu-compose.tar.gz) has the same file without "build", so it pulls the
+# published image instead: ghcr.io/bitwizedevcorp/jvinu, at JVINU_VERSION (default: that
+# release). Pin JVINU_VERSION to a version ("1.2.3", or "1.2" for its fixes) to upgrade on
+# purpose:  docker compose pull && docker compose up -d
+#
 # HTTPS with an automatic certificate, for a server on the internet (see docs/https.md):
 #   JVINU_DOMAIN=files.example.com, JVINU_BIND=127.0.0.1 and JVINU_TRUST_PROXY=1 in .env, then
 #   docker compose --profile proxy up -d
@@ -18,7 +24,7 @@
 services:
   jvinu:
     build: .
-    image: jvinu:latest
+    image: ${JVINU_IMAGE:-ghcr.io/bitwizedevcorp/jvinu}:${JVINU_VERSION:-latest}
     restart: unless-stopped
     ports:
       # Behind the proxy, set JVINU_BIND=127.0.0.1 so only Caddy can reach jvinu directly.
