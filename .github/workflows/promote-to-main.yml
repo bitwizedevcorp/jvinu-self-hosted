@@ -34,6 +34,7 @@ jobs:
         Image scan
     steps:
       - name: Everything on dev is green
+        id: green
         run: |
           sha=$(gh api "repos/$REPO/commits/dev" --jq .sha)
           echo "dev is at $sha" >> "$GITHUB_STEP_SUMMARY"
@@ -73,9 +74,19 @@ jobs:
             exit 1
           fi
           echo "All green." >> "$GITHUB_STEP_SUMMARY"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      # The pull request is opened only for the commit just checked: if dev moved since, its
+      # newer commits haven't been checked, so nothing is opened.
       - name: Open dev → main
+        env:
+          CHECKED: ${{ steps.green.outputs.sha }}
         run: |
+          now=$(gh api "repos/$REPO/commits/dev" --jq .sha)
+          if [ "$now" != "$CHECKED" ]; then
+            echo "dev moved from $CHECKED to $now while it was being checked: run this again to check the new commit." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           ahead=$(gh api "repos/$REPO/compare/main...dev" --jq .ahead_by)
           if [ "$ahead" = 0 ]; then
             echo "dev has nothing that main doesn't: nothing to promote." >> "$GITHUB_STEP_SUMMARY"
@@ -83,9 +94,10 @@ jobs:
           fi
           url=$(gh pr list --repo "$REPO" --base main --head dev --state open --json url --jq '.[0].url // empty')
           if [ -z "$url" ]; then
-            body=$(printf 'Promotes `dev` to `main`: every check on the latest dev commit was green.\n\nMerging publishes `edge` through the release workflow, as before.\n')
+            body=$(printf 'Promotes `dev` at %s to `main`: every check on that commit was green.\n\nMerge only while this pull request still shows that commit. Merging publishes `edge` through the release workflow, as before.\n' "$CHECKED")
             url=$(gh pr create --repo "$REPO" --base main --head dev --title "Promote dev to main" --body "$body")
             echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Already open: $url" >> "$GITHUB_STEP_SUMMARY"
+            echo "Already open: $url. dev at $CHECKED passed every check." >> "$GITHUB_STEP_SUMMARY"
+            gh pr comment "$url" --repo "$REPO" --body "Checked again: dev at $CHECKED passed every check."
           fi

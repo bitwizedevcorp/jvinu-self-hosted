@@ -1,10 +1,12 @@
 # Every check a change passes on its way to main, each as its own row on the commit and the
-# pull request: the code (types, lint, tests), its dependencies (npm audit, and dependency
-# review on pull requests), CodeQL, and the Docker image (built and scanned with Trivy).
+# pull request: the code (types, lint, tests), its dependencies (npm audit and dependency
+# review), CodeQL, and the Docker image (built and scanned with Trivy).
 # SonarCloud, Greptile and the CLA check run beside these as GitHub apps and workflows.
 #
-#   push to test or dev        → all of them, on that commit
-#   pull request to dev / main → all of them, plus dependency review
+#   push to test or dev        → all of them on that commit; dependency review against the
+#                                commit before the push
+#   pull request to dev / main → all of them, with dependency review of the pull request
+#   started by a promotion     → all of them, with dependency review from `base` to `head`
 #
 # "Promote to main" (promote-to-main.yml) only opens the pull request to main when every one
 # of them is green on dev.
@@ -16,6 +18,15 @@ on:
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
+    inputs:
+      base:
+        description: Commit or branch to review dependency changes from (e.g. dev)
+        required: false
+        default: ""
+      head:
+        description: Commit or branch to review dependency changes to (e.g. test)
+        required: false
+        default: ""
 
 concurrency:
   group: security-${{ github.ref }}
@@ -34,13 +45,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # No install scripts here either: the tools run from node_modules through npm scripts.
+      - run: npm ci --ignore-scripts
+      # Generates Next's route types (RouteContext, PageProps) first: a fresh checkout has none.
       - name: Types
-        run: npx tsc --noEmit -p .
+        run: npm run typecheck
       - name: Lint
         run: npm run lint
       - name: Tests
-        run: npx vitest run
+        run: npm test
 
   audit:
     name: npm audit
@@ -54,15 +67,22 @@ jobs:
       - name: Runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 
+  # Every dependency a change adds or updates, development ones included (npm audit above
+  # covers runtime dependencies only): a high or critical advisory fails.
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.base != '' && inputs.head != '')
+      || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-24.04
     steps:
-      # Fails a pull request that adds a dependency with a high or critical advisory.
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+          # Used only outside pull requests: a promotion's base and head, or a push's range.
+          base-ref: ${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event.before }}
+          head-ref: ${{ github.event_name == 'workflow_dispatch' && inputs.head || github.sha }}
 
   codeql:
     name: CodeQL
