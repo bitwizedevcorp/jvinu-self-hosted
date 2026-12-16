@@ -10,6 +10,7 @@ import { PROVIDER_PRESETS, findPreset, isConnectable, type ConnectableKind } fro
 import { profileOf } from "../lib/providers";
 import { CheckIcon, ChevronDown, CloseIcon, ExternalIcon, LockIcon, PlusIcon } from "./icons";
 import { WEBSITE_URL } from "../lib/site";
+import { trimEndOf } from "../lib/trim-end";
 
 /** Field names match what the server's connect route expects for each cloud. */
 export type ConnectValues = { presetId: ConnectableKind; name: string; bucket: string } & Record<string, string>;
@@ -100,7 +101,7 @@ const s3Keys = (accessLabel: string, accessPlaceholder: string, secretLabel = "S
 const scopedKeyNote = (where: string) => <>Create a dedicated key for it under {where}.</>;
 
 const base64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  trimEndOf(btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_"), "=");
 
 /**
  * Dropbox's no-redirect PKCE flow: Dropbox shows the user a code to paste back here, so
@@ -434,7 +435,7 @@ const SCHEMAS: Record<ConnectableKind, Schema> = {
     floci: {
       accountName: "devstoreaccount1",
       accountKey: AZURITE_KEY,
-      endpoint: "http://localhost.floci.io:4577/devstoreaccount1",
+      endpoint: "http://localhost.floci.io:4577/devstoreaccount1", // NOSONAR: the local Floci emulator only speaks plain HTTP
     },
     flociNote: "Start it with floci az start. The container must already exist.",
     security: <>The account key grants full access to the whole storage account — keep this browser to yourself.</>,
@@ -662,7 +663,7 @@ export function AddProviderDialog({
       }
       for (const field of schema.fields) {
         const value = values[field.id];
-        if (value?.trim()) payload[field.id] = field.kind === "textarea" ? value.trim() : value.trim();
+        if (value?.trim()) payload[field.id] = value.trim();
       }
       await onConnect(payload);
       dialogRef.current?.close();
@@ -883,7 +884,7 @@ export function AddProviderDialog({
           })}
 
           {atRestEncryption(presetId) === "optional" ? (
-            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-3">
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-3" /* NOSONAR: the label wraps its checkbox and visible text */>
               <input
                 type="checkbox"
                 checked={atRest}
@@ -906,7 +907,7 @@ export function AddProviderDialog({
           ) : null}
 
           <div className="rounded-xl border border-line px-3.5 py-3">
-            <label className="flex cursor-pointer items-start gap-3">
+            <label className="flex cursor-pointer items-start gap-3" /* NOSONAR: the label wraps its checkbox and visible text */>
               <input
                 type="checkbox"
                 checked={encrypt}
@@ -1029,7 +1030,7 @@ export function AddProviderDialog({
             ) : null}
           </div>
 
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-3">
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-3" /* NOSONAR: the label wraps its checkbox and visible text */>
             <input
               type="checkbox"
               checked={readOnly}

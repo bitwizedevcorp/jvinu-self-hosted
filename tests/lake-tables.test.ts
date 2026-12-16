@@ -257,4 +257,14 @@ describe("hudi tables", () => {
     expect(info).toMatchObject({ name: "events", formatVersion: "v6", partitionColumns: ["day"] });
     expect(info.properties).toContainEqual({ key: "hoodie.table.type", value: "MERGE_ON_READ" });
   });
+
+  it("skips comments and blank lines, and trims around the first '='", async () => {
+    const driver = memoryDriver({
+      "t/.hoodie/hoodie.properties": "#Properties saved on 2024\n\n  hoodie.table.name = trips \nhoodie.table.version=6\nno equals sign here\nhoodie.table.precombine.field = ts=ms\n",
+    });
+    const info = await tableInfo(driver, { root: "t/", format: "hudi" });
+    expect(info).toMatchObject({ name: "trips", formatVersion: "v6" });
+    expect(info.properties).toContainEqual({ key: "hoodie.table.precombine.field", value: "ts=ms" });
+    expect(info.properties.some((p) => p.key.startsWith("#") || p.key.includes("no equals"))).toBe(false);
+  });
 });

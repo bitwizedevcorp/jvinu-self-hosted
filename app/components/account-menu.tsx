@@ -137,7 +137,7 @@ export function AccountMenu({
   }, [open]);
 
   return (
-    <div
+    <div // NOSONAR: catches Escape bubbling up from the menu inside, so it doesn't also clear the selection
       ref={wrapperRef}
       className="relative mt-2"
       // Keep Esc from also clearing the file selection behind the menu.

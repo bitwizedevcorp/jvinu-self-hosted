@@ -1,4 +1,5 @@
 import "server-only";
+import { trimEndOf } from "../trim-end";
 
 /** Where Google sends the browser back after "Sign in with Google": a page that shows the code. */
 export const DRIVE_CALLBACK_PATH = "/connect/google-drive";
@@ -10,6 +11,6 @@ export const DRIVE_CALLBACK_PATH = "/connect/google-drive";
  */
 export function driveRedirectUri(request: Request): string {
   const origin = request.headers.get("origin");
-  const base = origin && origin !== "null" ? origin : (process.env.JVINU_PUBLIC_URL ?? "").replace(/\/+$/, "");
+  const base = origin && origin !== "null" ? origin : trimEndOf(process.env.JVINU_PUBLIC_URL ?? "", "/");
   return `${base}${DRIVE_CALLBACK_PATH}`;
 }

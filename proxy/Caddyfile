@@ -1,6 +1,10 @@
 # HTTPS in front of jvinu (docker compose --profile proxy). Caddy gets and renews the
 # certificate for JVINU_DOMAIN by itself; ports 80 and 443 must reach this machine and the
 # domain's DNS must point here.
+#
+# Post-quantum TLS: Caddy 2.10 is built with Go 1.25, whose TLS offers the hybrid
+# X25519MLKEM768 key exchange by default. Don't add a `tls { curves … }` setting: naming
+# curves replaces that default list, and would drop it.
 {$JVINU_DOMAIN} {
 	# Caddy sets X-Forwarded-For to the address it saw, replacing anything the client sent,
 	# so jvinu (with JVINU_TRUST_PROXY=1) can rate-limit per real sender.

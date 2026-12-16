@@ -1,3 +1,4 @@
+import { trimEndOf } from "./trim-end";
 /**
  * Public URLs for objects behind a CDN or custom domain: the connection's public base URL
  * plus the object's key. Each path segment is percent-encoded the way the storage services
@@ -10,5 +11,5 @@ const strict = (segment: string) => encodeURIComponent(segment).replace(/[!'()*]
 
 /** `base` has no trailing slash (the settings route strips it); `key` is the object's full key. */
 export function publicUrlFor(base: string, key: string): string {
-  return `${base.replace(/\/+$/, "")}/${key.split("/").map(strict).join("/")}`;
+  return `${trimEndOf(base, "/")}/${key.split("/").map(strict).join("/")}`;
 }

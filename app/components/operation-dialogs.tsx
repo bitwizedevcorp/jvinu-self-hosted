@@ -132,7 +132,7 @@ export function RenameDialog({
             const dot = isFolder ? -1 : event.target.value.lastIndexOf(".");
             event.target.setSelectionRange(0, dot > 0 ? dot : event.target.value.length);
           }}
-          autoFocus
+          autoFocus // NOSONAR: focuses the first field of the dialog or form the user just opened
           spellCheck={false}
           className="mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3.5 font-mono text-[13.5px] text-ink outline-none focus:border-accent focus:ring-[3px] focus:ring-accent-ring"
         />
@@ -382,7 +382,7 @@ export function DeleteDialog({
       title={count === 1 ? `Delete “${names[0]}”?` : `Delete ${count} items?`}
       footer={
         <>
-          <button type="button" className={SECONDARY} onClick={onClose} autoFocus>
+          <button type="button" className={SECONDARY} onClick={onClose} autoFocus /* NOSONAR: a confirmation dialog starts on Cancel, the safe choice */>
             Cancel
           </button>
           <button type="button" className={DANGER} onClick={confirm} disabled={busy}>

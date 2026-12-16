@@ -19,7 +19,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { pgConnection } from "./pg-connection.mjs";
+import { fixedPath, pgConnection } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
 const fail = (message) => {
@@ -67,7 +67,7 @@ writeFileSync(
 );
 
 const tarball = path.join(work, "backup.tar.gz");
-const tar = spawnSync("tar", ["-czf", tarball, "-C", work, "jvinu-backup"], { stdio: "inherit" });
+const tar = spawnSync("tar", ["-czf", tarball, "-C", work, "jvinu-backup"], { stdio: "inherit", env: fixedPath() });
 if (tar.status !== 0) fail("tar failed.");
 
 const salt = randomBytes(16);

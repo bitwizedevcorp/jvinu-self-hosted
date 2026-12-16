@@ -2,6 +2,7 @@ import "server-only";
 import { readFileSync } from "node:fs";
 import { insertConnection, managedRow, nameTaken, newConnectionId, retarget, type S3Credentials } from "./connections";
 import { driverFor } from "./drivers";
+import { trimEndOf } from "../trim-end";
 
 /**
  * Bundled storage: the Garage server from `docker compose --profile storage`. jvinu
@@ -28,7 +29,7 @@ export const DISK_WARN = 0.85;
 export const DISK_BLOCK = 0.95;
 
 export function bundledConfig(): BundledConfig | null {
-  const adminUrl = process.env.JVINU_STORAGE_ADMIN_URL?.replace(/\/+$/, "");
+  const adminUrl = (process.env.JVINU_STORAGE_ADMIN_URL === undefined ? undefined : trimEndOf(process.env.JVINU_STORAGE_ADMIN_URL, "/"));
   if (!adminUrl) return null;
   let token = process.env.JVINU_STORAGE_ADMIN_TOKEN?.trim();
   const file = process.env.JVINU_STORAGE_ADMIN_TOKEN_FILE;
@@ -42,7 +43,7 @@ export function bundledConfig(): BundledConfig | null {
   if (!token) return null;
   return {
     adminUrl,
-    s3Url: (process.env.JVINU_STORAGE_S3_URL || "http://garage:3900").replace(/\/+$/, ""),
+    s3Url: trimEndOf(process.env.JVINU_STORAGE_S3_URL || "http://garage:3900", "/"),
     token,
     region: process.env.JVINU_STORAGE_REGION || "garage",
     bucket: process.env.JVINU_STORAGE_BUCKET || "my-files",

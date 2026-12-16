@@ -1,5 +1,6 @@
 import "server-only";
 import type { ConnectionSettings } from "../connection-settings";
+import { trimEndOf } from "../trim-end";
 
 type Result = { settings: ConnectionSettings } | { error: string };
 
@@ -59,7 +60,7 @@ export function cleanPublicBase(raw: string): string | null {
     return null;
   }
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
-  return url.origin + url.pathname.replace(/\/+$/, "");
+  return url.origin + trimEndOf(url.pathname, "/");
 }
 
 /** "jvinu-shares/" style: segments without dots-only parts; always ends in "/". */

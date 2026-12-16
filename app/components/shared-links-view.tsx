@@ -203,7 +203,7 @@ export function SharedLinksView({
                           type="button"
                           onClick={() => revoke.mutate(link.id)}
                           onBlur={() => setConfirming((current) => (current === link.id && !revoke.isPending ? null : current))}
-                          autoFocus
+                          autoFocus // NOSONAR: focuses the first field of the dialog or form the user just opened
                           disabled={revoke.isPending}
                           className="rounded-lg bg-danger px-2.5 py-1.5 text-[12.5px] font-semibold text-white transition hover:brightness-95 disabled:opacity-70"
                         >
