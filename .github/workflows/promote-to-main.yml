@@ -1,0 +1,91 @@
+# Promote dev to main: checks that everything reported on dev's latest commit is green —
+# the security checks (security.yml) and any app or workflow that reported there — and only
+# then opens the pull request dev → main. Merging it stays as it is today: by hand, and the
+# merge runs the release workflow on main as before.
+#
+# Run it from Actions → "Promote dev to main" → Run workflow.
+#
+# Needs: Settings → Actions → General → "Allow GitHub Actions to create and approve pull
+# requests", so this workflow can open the pull request.
+name: Promote dev to main
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+  statuses: read
+
+jobs:
+  promote:
+    name: Check dev and open the pull request to main
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      # security.yml's jobs that must have passed on dev (dependency review runs on pull
+      # requests only, so it isn't required here).
+      REQUIRED: |
+        Types, lint and tests
+        npm audit
+        CodeQL
+        Image scan
+    steps:
+      - name: Everything on dev is green
+        run: |
+          sha=$(gh api "repos/$REPO/commits/dev" --jq .sha)
+          echo "dev is at $sha" >> "$GITHUB_STEP_SUMMARY"
+
+          # The latest run of each check (a re-run replaces an earlier failure), leaving out
+          # this job itself if it was started on dev.
+          gh api --paginate "repos/$REPO/commits/$sha/check-runs?per_page=100" --jq '.check_runs[]' \
+            | jq -s '
+                [ .[] | select(.name != "Check dev and open the pull request to main") ]
+                | group_by(.name) | map(max_by(.id))
+                | map({ name, state: (if .status != "completed" then .status else .conclusion end) })' > checks.json
+          # Commit statuses (some apps report this way instead of as checks).
+          gh api "repos/$REPO/commits/$sha/status" --jq '[.statuses[] | { name: .context, state: .state }]' > statuses.json
+          jq -s 'add' checks.json statuses.json > all.json
+
+          {
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            jq -r '.[] | "| \(.name) | \(.state) |"' all.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          bad=$(jq -r '.[] | select(.state | IN("success", "skipped", "neutral") | not) | "\(.name): \(.state)"' all.json)
+          missing=""
+          while IFS= read -r name; do
+            [ -z "$name" ] && continue
+            jq -e --arg n "$name" 'any(.[]; .name == $n)' all.json > /dev/null || missing="$missing$name"$'\n'
+          done <<< "$REQUIRED"
+
+          if [ -n "$bad" ] || [ -n "$missing" ]; then
+            {
+              echo
+              [ -n "$bad" ] && echo "**Not green:**" && echo "$bad" | sed 's/^/- /'
+              [ -n "$missing" ] && echo "**Never ran on this commit:**" && printf '%s' "$missing" | sed 's/^/- /'
+              echo
+              echo "Nothing was promoted. Fix dev (or wait for running checks), then run this again."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "All green." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open dev → main
+        run: |
+          ahead=$(gh api "repos/$REPO/compare/main...dev" --jq .ahead_by)
+          if [ "$ahead" = 0 ]; then
+            echo "dev has nothing that main doesn't: nothing to promote." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          url=$(gh pr list --repo "$REPO" --base main --head dev --state open --json url --jq '.[0].url // empty')
+          if [ -z "$url" ]; then
+            body=$(printf 'Promotes `dev` to `main`: every check on the latest dev commit was green.\n\nMerging publishes `edge` through the release workflow, as before.\n')
+            url=$(gh pr create --repo "$REPO" --base main --head dev --title "Promote dev to main" --body "$body")
+            echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Already open: $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
