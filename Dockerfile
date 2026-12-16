@@ -33,6 +33,15 @@ COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 # Backups: docker compose exec -e JVINU_BACKUP_PASSPHRASE jvinu node scripts/backup.mjs /data/backup.jvbak
 COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs scripts/pg-connection.mjs ./scripts/
+# Post-quantum TLS: OpenSSL 3.5 and later offer the hybrid X25519MLKEM768 key exchange by
+# default, so the connections to cloud storage can't be recorded now and decrypted later by a
+# quantum computer. Node bundles its own OpenSSL (3.5 in current Node 22 releases); the build
+# fails rather than ship one older than that.
+RUN node -e 'const [major, minor] = process.versions.openssl.split(".").map(Number); \
+      if (major < 3 || (major === 3 && minor < 5)) { \
+        console.error(`Node ${process.version} bundles OpenSSL ${process.versions.openssl}: 3.5 or later is needed for post-quantum TLS (X25519MLKEM768).`); \
+        process.exit(1); \
+      }'
 # The server and the backup scripts need only node. npm, npx, corepack and yarn come with the
 # base image and are never run here, so they go — and with them their own dependencies'
 # vulnerabilities. So do the musl builds of DuckDB and sharp, unused on this glibc image.
