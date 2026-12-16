@@ -25,6 +25,9 @@ const csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  experimental: {
+    agentUpgrade: "security",
+  },
   // A self-contained server bundle for the Docker image.
   output: "standalone",
   poweredByHeader: false,
