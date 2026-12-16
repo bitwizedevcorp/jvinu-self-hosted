@@ -730,7 +730,7 @@ export function googleDriveDriver(target: Target): StorageDriver {
     // from that read, so paging through doesn't read the folder again for every page.
     list: (prefix, token) =>
       run(async () => {
-        const offset = token === undefined ? 0 : /^o:(\d{1,9})$/.exec(token) ? Number(token.slice(2)) : NaN;
+        const offset = token === undefined ? 0 : /^o:(\d{1,9})$/.exec(token) ? Number(token.slice(2)) : Number.NaN;
         if (!Number.isSafeInteger(offset)) throw new StorageUserError("That page of the listing is no longer valid. Refresh.", 400);
         const id = await folderId(partsOf(prefix));
         if (!id) {
@@ -843,7 +843,7 @@ export function googleDriveDriver(target: Target): StorageDriver {
         }
         const response = await send(`${API}/files/${id}?alt=media`, range ? { headers: { range: rangeHeader(range) } } : {});
         if (!response.body) throw new StorageUserError("That file is empty or gone.", 404);
-        const total = Number(found.node.size ?? NaN);
+        const total = Number(found.node.size ?? Number.NaN);
         const served = response.status === 206 ? parseContentRange(response.headers.get("content-range")) : undefined;
         const length = Number(response.headers.get("content-length"));
         return {
@@ -924,7 +924,7 @@ export function googleDriveDriver(target: Target): StorageDriver {
       run(async (): Promise<ObjectHead> => {
         const found = await fileAt(key);
         if (!found) throw new StorageUserError("That file or folder no longer exists.", 404);
-        const size = Number(found.node.size ?? NaN);
+        const size = Number(found.node.size ?? Number.NaN);
         return {
           size: Number.isFinite(size) ? size : undefined,
           contentType: found.exported ? EXPORT_TYPE : (mimeOf(key) ?? found.node.mimeType),

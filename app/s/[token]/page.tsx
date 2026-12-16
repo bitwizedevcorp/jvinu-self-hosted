@@ -96,7 +96,7 @@ export default async function SharedFilePage({ params, searchParams }: PageProps
                 name="password"
                 type="password"
                 required
-                autoFocus
+                autoFocus // NOSONAR: focuses the first field of the dialog or form the user just opened
                 autoComplete="off"
                 className="mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-[14.5px] text-ink outline-none transition focus:border-accent focus:ring-[3px] focus:ring-accent-ring"
               />

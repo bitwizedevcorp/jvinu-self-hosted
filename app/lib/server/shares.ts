@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { openWith, sealWith } from "./crypto";
 import { db } from "./db";
 import { hashPassword } from "./passwords";
+import { trimEndOf } from "../trim-end";
 
 /**
  * Share links this app issues and serves: /s/<token>. A link can expire, stop after a
@@ -267,7 +268,7 @@ export type ShareLinkView = {
 
 /** Where the server is reached from outside, if configured. */
 function publicBase(): string | null {
-  const raw = (process.env.JVINU_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+  const raw = trimEndOf((process.env.JVINU_PUBLIC_URL ?? "").trim(), "/");
   return /^https?:\/\/[^\s/?#]+/i.test(raw) ? raw : null;
 }
 

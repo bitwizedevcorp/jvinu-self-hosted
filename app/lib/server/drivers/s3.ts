@@ -43,6 +43,7 @@ import {
   fileFromHead,
 } from "./types";
 import { forbiddenHost } from "../egress";
+import { trimEndOf } from "../../trim-end";
 
 type Target = {
   bucket: string;
@@ -161,7 +162,7 @@ function explain(error: unknown, target: Target): StorageUserError {
  */
 async function anonymous(target: Target, pathAndQuery: string, method: "GET" | "HEAD"): Promise<boolean | null> {
   const base = target.endpoint
-    ? `${target.endpoint.replace(/\/+$/, "")}/${target.bucket}`
+    ? `${trimEndOf(target.endpoint, "/")}/${target.bucket}`
     : `https://${target.bucket}.s3.${target.region}.amazonaws.com`;
   try {
     const url = new URL(`${base}/${pathAndQuery}`);

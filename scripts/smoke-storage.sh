@@ -19,7 +19,7 @@ printf 'JVINU_SECRET=%s\nJVINU_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$
 jar="$work/cookies"
 
 cleanup() {
-  if [ "${KEEP:-}" != 1 ]; then docker compose --profile storage down -v --remove-orphans >/dev/null 2>&1 || true; fi
+  if [[ "${KEEP:-}" != 1 ]]; then docker compose --profile storage down -v --remove-orphans >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -41,15 +41,15 @@ echo "== 1. Without the storage profile"
 docker compose up -d --build >/dev/null
 wait_healthy
 sign_in
-[ "$(mine)" = "0  " ] || fail "a managed connection appeared without the profile: $(mine)"
+[[ "$(mine)" = "0  " ]] || fail "a managed connection appeared without the profile: $(mine)"
 docker compose ps --services | grep -qx garage && fail "garage is running without the profile"
 echo "   no Garage, no My storage — as before"
 
 echo "== 2. With --profile storage"
 docker compose --profile storage up -d >/dev/null
 wait_healthy
-read -r count id name < <(for _ in $(seq 1 30); do m="$(mine)"; [ "${m%% *}" = 1 ] && { echo "$m"; break; }; sleep 2; done)
-[ "${count:-0}" = 1 ] || fail "My storage didn't appear"
+read -r count id name < <(for _ in $(seq 1 30); do m="$(mine)"; [[ "${m%% *}" = 1 ]] && { echo "$m"; break; }; sleep 2; done)
+[[ "${count:-0}" = 1 ]] || fail "My storage didn't appear"
 echo "   connected: $name ($id)"
 token="$(csrf)"
 echo "hello from the smoke test" > "$work/hello.txt"
@@ -61,7 +61,7 @@ cmp -s "$work/hello.txt" "$work/back.txt" || fail "downloaded bytes differ"
 curl -sf -b "$jar" "$URL/api/connections/$id/url?key=smoke/hello.txt" | grep -q '"shareable":false' || fail "share link should be app-served"
 curl -sf -b "$jar" "$URL/api/connections/$id/disk" | grep -q '"total"' || fail "disk status"
 status="$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" -H "Origin: $URL" -H "x-csrf-token: $token" -X DELETE "$URL/api/connections/$id")"
-[ "$status" = 403 ] || fail "deleting My storage returned $status, not 403"
+[[ "$status" = 403 ]] || fail "deleting My storage returned $status, not 403"
 echo "   upload, list, download, app-served link, disk status: ok; disconnect refused"
 
 echo "== 3. Restart everything"
@@ -71,11 +71,11 @@ wait_healthy
 sign_in
 sleep 3
 read -r count id2 _ < <(mine)
-[ "$count" = 1 ] && [ "$id2" = "$id" ] || fail "after restart: $count managed connection(s), id $id2"
+[[ "$count" = 1 ]] && [[ "$id2" = "$id" ]] || fail "after restart: $count managed connection(s), id $id2"
 keys="$(docker compose exec -T garage /garage key list 2>/dev/null | grep -c ' jvinu' || true)"
-[ "$keys" = 1 ] || fail "$keys Garage keys named jvinu"
+[[ "$keys" = 1 ]] || fail "$keys Garage keys named jvinu"
 buckets="$(docker compose exec -T garage /garage bucket list 2>/dev/null | grep -c 'my-files' || true)"
-[ "$buckets" = 1 ] || fail "$buckets my-files buckets"
+[[ "$buckets" = 1 ]] || fail "$buckets my-files buckets"
 curl -sf -b "$jar" "$URL/api/connections/$id/object?key=smoke/hello.txt" -o "$work/again.txt" || fail "file gone after restart"
 cmp -s "$work/hello.txt" "$work/again.txt" || fail "file changed after restart"
 echo "   same connection, one key, one bucket, file intact"

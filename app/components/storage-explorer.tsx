@@ -106,6 +106,7 @@ import {
   UploadIcon,
 } from "./icons";
 import { profileOf } from "../lib/providers";
+import { trimEndOf } from "../lib/trim-end";
 
 /** Platform-correct shortcut hint, without a hydration mismatch. */
 const subscribeToNothing = () => () => {};
@@ -1266,7 +1267,7 @@ export function StorageExplorer({ user }: { user: SignedInUser }) {
   }
 
   function commitFolder() {
-    const name = folderName.trim().replace(/\/+$/, "");
+    const name = trimEndOf(folderName.trim(), "/");
     if (!name) {
       setCreatingFolder(false);
       return;
@@ -1482,7 +1483,7 @@ export function StorageExplorer({ user }: { user: SignedInUser }) {
               </span>
             ) : null}
 
-            <div
+            <div // NOSONAR: catches Escape bubbling up from the menu inside, so it doesn't also clear the selection
               className="relative"
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || !bellOpen) return;

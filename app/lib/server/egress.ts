@@ -13,10 +13,10 @@ import { promisify } from "node:util";
  * connects to an address written out (a redirect to http://169.254.169.254/ needs no lookup).
  */
 const BLOCKED = new BlockList();
-BLOCKED.addSubnet("169.254.0.0", 16, "ipv4"); // link-local: AWS/Azure/GCP/OCI metadata, ECS task credentials
-BLOCKED.addAddress("100.100.100.200", "ipv4"); // Alibaba Cloud metadata
-BLOCKED.addSubnet("fe80::", 10, "ipv6"); // link-local
-BLOCKED.addAddress("fd00:ec2::254", "ipv6"); // AWS metadata over IPv6
+BLOCKED.addSubnet("169.254.0.0", 16, "ipv4"); // NOSONAR: a cloud metadata address, blocked on purpose. link-local: AWS/Azure/GCP/OCI metadata, ECS task credentials
+BLOCKED.addAddress("100.100.100.200", "ipv4"); // NOSONAR: a cloud metadata address, blocked on purpose. Alibaba Cloud metadata
+BLOCKED.addSubnet("fe80::", 10, "ipv6"); // NOSONAR: a cloud metadata address, blocked on purpose. link-local
+BLOCKED.addAddress("fd00:ec2::254", "ipv6"); // NOSONAR: a cloud metadata address, blocked on purpose. AWS metadata over IPv6
 
 /** Names that only ever mean a metadata service. */
 const BLOCKED_NAMES = new Set(["metadata", "metadata.google.internal", "instance-data", "instance-data.ec2.internal"]);
@@ -26,7 +26,7 @@ function nat64(address: string): string | null {
   const canonical = new URL(`http://[${address}]`).hostname.slice(1, -1);
   const match = /^64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
   if (!match) return null;
-  const value = parseInt(match[1], 16) * 65536 + parseInt(match[2], 16);
+  const value = Number.parseInt(match[1], 16) * 65536 + Number.parseInt(match[2], 16);
   return [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join(".");
 }
 
