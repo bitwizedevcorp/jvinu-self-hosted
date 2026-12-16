@@ -12,7 +12,9 @@ ARG BASE=trixie-slim
 FROM node:${NODE_VERSION}-${BASE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --include=dev
+# No install scripts: only two dependencies have one, both dev tools the build never runs
+# (fsevents for macOS, unrs-resolver for the linter). Packages bring prebuilt binaries instead.
+RUN npm ci --include=dev --ignore-scripts
 
 FROM node:${NODE_VERSION}-${BASE} AS build
 WORKDIR /app

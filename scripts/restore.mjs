@@ -17,7 +17,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { pgConnection } from "./pg-connection.mjs";
+import { fixedPath, pgConnection } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
 const HEADER = MAGIC.length + 16 + 12;
@@ -58,7 +58,7 @@ try {
   fail("the passphrase is wrong, or the file is damaged. Nothing was changed.");
 }
 
-if (spawnSync("tar", ["-xzf", tarball, "-C", work], { stdio: "inherit" }).status !== 0) fail("couldn't unpack the backup.");
+if (spawnSync("tar", ["-xzf", tarball, "-C", work], { stdio: "inherit", env: fixedPath() }).status !== 0) fail("couldn't unpack the backup.");
 const stage = path.join(work, "jvinu-backup");
 const manifest = JSON.parse(readFileSync(path.join(stage, "manifest.json"), "utf8"));
 const dataDir = process.env.JVINU_DATA_DIR || path.join(process.cwd(), ".data");
