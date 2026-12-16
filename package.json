@@ -25,7 +25,7 @@
     "avsc": "^5.7.9",
     "googleapis": "^190.0.0",
     "highlight.js": "^11.12.0",
-    "next": "16.4.3",
+    "next": "^16.5.2",
     "nodemailer": "10.2.1",
     "oci-common": "^2.142.2",
     "oci-objectstorage": "^2.142.2",
@@ -49,7 +49,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "^16.5.2",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^5.0.3"
