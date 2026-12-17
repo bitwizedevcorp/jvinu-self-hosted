@@ -10,6 +10,8 @@
 # repository with Contents, Pull requests and Workflows set to read and write. The pull
 # request is opened and merged as that person, not as the github-actions bot: Greptile skips
 # pull requests opened by bots, and a bot's merge would start no workflows on dev.
+# Whoever holds this token can merge into main and edit workflows: give it a short expiry,
+# rotate it, and revoke it at once if it may have leaked.
 name: Promote test to dev
 
 on:
@@ -74,6 +76,7 @@ jobs:
             npm audit
             Dependency review
             Image scan
+            cla
         run: bash .github/scripts/wait-for-checks.sh "${{ steps.pr.outputs.sha }}"
 
       # --match-head-commit: if test moved while the checks ran, the newer commit wasn't

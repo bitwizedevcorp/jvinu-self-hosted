@@ -45,13 +45,20 @@ while :; do
 
   failed=$(jq -r '.[] | select(.state | IN("success", "skipped", "neutral", "pending") | not) | "- \(.name): \(.state)"' "$work/all.json")
   pending=$(jq -r '.[] | select(.state == "pending") | "- \(.name)"' "$work/all.json")
+  # A required check must have passed: one that never ran is waited for, and one that ran but
+  # was skipped (e.g. dependency review in a run started without its inputs) fails.
   missing=""
   while IFS= read -r name; do
     [ -z "$name" ] && continue
-    jq -e --arg n "$name" 'any(.[]; .name == $n)' "$work/all.json" > /dev/null || missing+="- $name"$'\n'
+    if ! jq -e --arg n "$name" 'any(.[]; .name == $n)' "$work/all.json" > /dev/null; then
+      missing+="- $name"$'\n'
+    elif ! jq -e --arg n "$name" '[.[] | select(.name == $n) | .state] | any(. == "pending") or all(. == "success")' "$work/all.json" > /dev/null; then
+      failed+=$'\n'"- $name: required, but $(jq -r --arg n "$name" '[.[] | select(.name == $n) | .state] | unique | join(", ")' "$work/all.json")"
+    fi
   done <<< "${REQUIRED:-}"
 
   if [ -n "$failed" ]; then
+    failed=${failed#$'\n'}
     report "**Not green:**" "$failed" "" "Nothing was merged. Fix it, push, and run this again."
     exit 1
   fi
