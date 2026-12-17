@@ -3,13 +3,12 @@
 # review), CodeQL, and the Docker image (built and scanned with Trivy).
 # SonarCloud, Greptile and the CLA check run beside these as GitHub apps and workflows.
 #
-#   push to test or dev        → all of them on that commit; dependency review against the
-#                                commit before the push
+#   push to test               → all of them; dependency review of everything test adds over dev
+#   push to dev                → all of them; dependency review of everything dev adds over main
 #   pull request to dev / main → all of them, with dependency review of the pull request
 #   started by a promotion     → all of them, with dependency review from `base` to `head`
 #
-# "Promote to main" (promote-to-main.yml) only opens the pull request to main when every one
-# of them is green on dev.
+# "Promote test to dev" and "Promote dev to main" merge only when every one of them is green.
 name: Security checks
 
 on:
@@ -72,17 +71,22 @@ jobs:
   dependency-review:
     name: Dependency review
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'workflow_dispatch' && inputs.base != '' && inputs.head != '')
-      || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+      github.event_name != 'workflow_dispatch' || (inputs.base != '' && inputs.head != '')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
-          # Used only outside pull requests: a promotion's base and head, or a push's range.
-          base-ref: ${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event.before }}
-          head-ref: ${{ github.event_name == 'workflow_dispatch' && inputs.head || github.sha }}
+          # Empty on a pull request (the action takes its two ends). A push to test is
+          # reviewed against dev, a push to dev against main: what the next promotion carries.
+          base-ref: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.base
+            || github.event_name == 'push' && (github.ref_name == 'test' && 'dev' || 'main')
+            || '' }}
+          head-ref: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.head
+            || github.event_name == 'push' && github.sha
+            || '' }}
 
   codeql:
     name: CodeQL
