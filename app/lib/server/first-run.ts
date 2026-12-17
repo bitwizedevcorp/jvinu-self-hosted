@@ -4,6 +4,7 @@ import { authConfig, passwordMatches as envPasswordMatches } from "./auth";
 import { masterSecret } from "./crypto";
 import { db } from "./db";
 import { hashPassword, passwordMatches } from "./passwords";
+import { trimEndOf } from "../trim-end";
 
 /**
  * A server with no password (no JVINU_ADMIN_PASSWORD) and no single sign-on asks for one at
@@ -190,7 +191,7 @@ export function setupCodeMatches(input: string): boolean {
 
 /** Where the setup link points: this server's public address, or localhost. */
 function setupLink(code: string): string {
-  const base = (process.env.JVINU_PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, "");
+  const base = trimEndOf(process.env.JVINU_PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`, "/");
   return `${base}/login?setup=${code}`;
 }
 

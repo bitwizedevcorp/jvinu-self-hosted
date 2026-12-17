@@ -120,6 +120,13 @@ describe("backup and restore", () => {
     expect(inQuery.env.PGPASSWORD).toBe("hunter2");
     expect(pgConnection("postgres://db/jvinu", {}).env.PGPASSWORD).toBeUndefined();
   });
+
+  it("find pg_dump, pg_restore and tar only in the system's own folders, whatever PATH says", async () => {
+    const { fixedPath, pgConnection } = await import("../scripts/pg-connection.mjs");
+    const planted = { PATH: "/tmp/evil:/home/me/bin", HOME: "/home/me" };
+    expect(fixedPath(planted)).toEqual({ PATH: "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", HOME: "/home/me" });
+    expect(pgConnection("postgres://u:pw@db/jvinu", planted).env.PATH).toBe("/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin");
+  });
 });
 
 describe("stored content types", () => {

@@ -1,0 +1,124 @@
+# Every check a change passes on its way to main, each as its own row on the commit and the
+# pull request: the code (types, lint, tests), its dependencies (npm audit and dependency
+# review), CodeQL, and the Docker image (built and scanned with Trivy).
+# SonarCloud, Greptile and the CLA check run beside these as GitHub apps and workflows.
+#
+#   push to test or dev        → all of them on that commit; dependency review against the
+#                                commit before the push
+#   pull request to dev / main → all of them, with dependency review of the pull request
+#   started by a promotion     → all of them, with dependency review from `base` to `head`
+#
+# "Promote to main" (promote-to-main.yml) only opens the pull request to main when every one
+# of them is green on dev.
+name: Security checks
+
+on:
+  push:
+    branches: [test, dev]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Commit or branch to review dependency changes from (e.g. dev)
+        required: false
+        default: ""
+      head:
+        description: Commit or branch to review dependency changes to (e.g. test)
+        required: false
+        default: ""
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  code:
+    name: Types, lint and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      # No install scripts here either: the tools run from node_modules through npm scripts.
+      - run: npm ci --ignore-scripts
+      # Generates Next's route types (RouteContext, PageProps) first: a fresh checkout has none.
+      - name: Types
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Tests
+        run: npm test
+
+  audit:
+    name: npm audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # What ships in the image: a high or critical advisory in a runtime dependency fails.
+      - name: Runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  # Every dependency a change adds or updates, development ones included (npm audit above
+  # covers runtime dependencies only): a high or critical advisory fails.
+  dependency-review:
+    name: Dependency review
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.base != '' && inputs.head != '')
+      || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          # Used only outside pull requests: a promotion's base and head, or a push's range.
+          base-ref: ${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event.before }}
+          head-ref: ${{ github.event_name == 'workflow_dispatch' && inputs.head || github.sha }}
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  image:
+    name: Image scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The image the release would publish, built here and kept on this runner only.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: jvinu:scan
+          load: true
+          push: false
+          cache-from: type=gha,scope=amd64
+      # The same rule as the release: a critical vulnerability with a fix fails.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: jvinu:scan
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

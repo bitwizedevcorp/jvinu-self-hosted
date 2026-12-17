@@ -3,6 +3,7 @@ import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "
 import { cookies, headers } from "next/headers";
 import { ConfigError, masterSecret } from "./crypto";
 import { db } from "./db";
+import { trimEndOf } from "../trim-end";
 
 export type SessionUser = {
   id: string;
@@ -73,7 +74,7 @@ export function authConfig(): { password: boolean; oidc: OidcSettings | null; de
   if (issuer) {
     const clientId = process.env.JVINU_OIDC_CLIENT_ID ?? "";
     const clientSecret = process.env.JVINU_OIDC_CLIENT_SECRET ?? "";
-    const publicUrl = (process.env.JVINU_PUBLIC_URL ?? "").replace(/\/+$/, "");
+    const publicUrl = trimEndOf(process.env.JVINU_PUBLIC_URL ?? "", "/");
     if (!clientId || !clientSecret) problems.push("OIDC needs JVINU_OIDC_CLIENT_ID and JVINU_OIDC_CLIENT_SECRET.");
     if (!/^https?:\/\//.test(publicUrl)) problems.push("OIDC needs JVINU_PUBLIC_URL, e.g. https://storage.example.com.");
     const allowed = (process.env.JVINU_OIDC_ALLOWED ?? "")

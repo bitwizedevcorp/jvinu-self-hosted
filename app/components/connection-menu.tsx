@@ -78,7 +78,7 @@ export function ConnectionMenu({
   }
 
   return (
-    <div ref={wrapper} className="relative shrink-0" onKeyDown={keys}>
+    <div ref={wrapper} className="relative shrink-0" onKeyDown={keys} /* NOSONAR: catches Escape bubbling up from the menu inside, so it doesn't also clear the selection */>
       <button
         ref={trigger}
         type="button"

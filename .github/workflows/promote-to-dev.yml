@@ -1,0 +1,53 @@
+# Promote test to dev: opens (or reuses) the pull request test → dev and runs the security
+# checks on test's latest commit, so they show on that pull request with SonarCloud and
+# Greptile. Merge it once everything is green; the merge runs the checks again on dev.
+#
+# Run it from Actions → "Promote test to dev" → Run workflow.
+#
+# Needs: Settings → Actions → General → "Allow GitHub Actions to create and approve pull
+# requests", so this workflow can open the pull request.
+name: Promote test to dev
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  # To start the security checks on test.
+  actions: write
+
+jobs:
+  promote:
+    name: Open the pull request to dev
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Open or update test → dev
+        run: |
+          ahead=$(gh api "repos/$REPO/compare/dev...test" --jq .ahead_by)
+          if [ "$ahead" = 0 ]; then
+            echo "test has nothing that dev doesn't: nothing to promote." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          url=$(gh pr list --repo "$REPO" --base dev --head test --state open --json url --jq '.[0].url // empty')
+          if [ -z "$url" ]; then
+            commits=$(gh api "repos/$REPO/compare/dev...test" --jq '.commits[] | "- " + .sha[0:7] + " " + (.commit.message | split("\n")[0])')
+            body=$(printf 'Promotes %s commit(s) from `test` to `dev`.\n\n%s\n\nMerge once every check below is green. Then run **Promote to main**.\n' "$ahead" "$commits")
+            url=$(gh pr create --repo "$REPO" --base dev --head test --title "Promote test to dev" --body "$body")
+            echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Already open: $url (it now shows test's latest commit)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # A pull request opened by this workflow's token starts no workflows of its own, so the
+      # checks are started here, on test: they report on the same commit the pull request shows.
+      # Dependency review gets the pull request's two ends, as it would on a pull request.
+      - name: Run the security checks on test
+        run: |
+          base=$(gh api "repos/$REPO/commits/dev" --jq .sha)
+          head=$(gh api "repos/$REPO/commits/test" --jq .sha)
+          gh workflow run security.yml --repo "$REPO" --ref test -f base="$base" -f head="$head"
+          echo "Security checks started on test ($head), reviewing dependencies from dev ($base)." >> "$GITHUB_STEP_SUMMARY"

@@ -92,7 +92,7 @@ function NoteEditor({ note, onCancel, onSave }: { note: FolderNote | null; onCan
         Note on this folder
       </label>
       <textarea
-        autoFocus
+        autoFocus // NOSONAR: focuses the first field of the dialog or form the user just opened
         value={body}
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {

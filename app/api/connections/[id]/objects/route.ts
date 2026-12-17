@@ -3,6 +3,7 @@ import { driverFor } from "@/app/lib/server/drivers";
 import { guardConnection } from "@/app/lib/server/guard";
 import { admitWrite, refusalResponse } from "@/app/lib/server/write-admission";
 import { cleanPrefix, fail, handle, readJson } from "@/app/lib/server/http";
+import { trimEndOf } from "@/app/lib/trim-end";
 
 /** One page of a folder level; pass `token` from the previous page for the next. */
 export async function GET(request: Request, ctx: RouteContext<"/api/connections/[id]/objects">) {
@@ -27,7 +28,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/connections
   try {
     const body = (await readJson(request, 16 * 1024)) as { prefix?: string; folder?: string };
     const prefix = cleanPrefix(body.prefix ?? "");
-    const folder = (body.folder ?? "").trim().replace(/\/+$/, "");
+    const folder = trimEndOf((body.folder ?? "").trim(), "/");
     if (prefix === null) return fail("Invalid prefix.", 400);
     if (!folder || folder.includes("/") || folder === "." || folder === "..")
       return fail("Folder names can't be empty or contain “/”.", 400);

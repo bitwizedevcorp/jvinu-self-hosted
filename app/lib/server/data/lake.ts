@@ -4,6 +4,7 @@ import { onConnectionChange } from "../connection-changes";
 import { StorageUserError, type StorageDriver } from "../drivers/types";
 import { readPrefix } from "./bytes";
 import { duckProblem, literal, withDuck, type Duck } from "./duck";
+import { codeUnitOrder } from "../../order";
 
 /**
  * Data-lake tables in plain folders: Delta Lake (a `_delta_log/` beside the data), Apache
@@ -356,7 +357,7 @@ function deltaSummary(metrics: Record<string, unknown> | undefined): string {
   const parts: string[] = [];
   for (const [pattern, say] of METRICS) {
     const entry = Object.entries(metrics).find(([key]) => pattern.test(key));
-    const n = entry ? Number(entry[1]) : NaN;
+    const n = entry ? Number(entry[1]) : Number.NaN;
     if (Number.isFinite(n) && n > 0) parts.push(say(n));
   }
   return parts.join(" · ");
@@ -402,7 +403,7 @@ async function findCheckpoint(
     }
   }
   const complete = [...checkpoints.entries()].filter(([, entry]) => entry.files.length === entry.expected).sort(([a], [b]) => b - a);
-  return complete.length ? { version: complete[0][0], files: complete[0][1].files.sort() } : { version: -1, files: [] };
+  return complete.length ? { version: complete[0][0], files: complete[0][1].files.sort(codeUnitOrder) } : { version: -1, files: [] };
 }
 
 /** Commit JSON files from `from` upward, until one doesn't exist. */
@@ -521,7 +522,7 @@ async function deltaInfo(driver: StorageDriver, table: LakeRoot): Promise<LakeTa
     partitionColumns: metadata.partitionColumns ?? [],
     columns,
     properties,
-    features: [...new Set([...(protocol?.readerFeatures ?? []), ...(protocol?.writerFeatures ?? [])])].sort(),
+    features: [...new Set([...(protocol?.readerFeatures ?? []), ...(protocol?.writerFeatures ?? [])])].sort(codeUnitOrder),
     history,
     notes,
   };
@@ -782,9 +783,12 @@ async function icebergInfo(driver: StorageDriver, table: LakeRoot): Promise<Lake
 async function hudiInfo(driver: StorageDriver, table: LakeRoot): Promise<LakeTableInfo> {
   const text = (await readText(driver, `${table.root}.hoodie/hoodie.properties`, 1024 * 1024)) ?? "";
   const props = new Map<string, string>();
+  // "key = value" lines; "#" starts a comment. Split at the first "=" rather than with a
+  // regular expression, which would backtrack on a long line without one.
   for (const line of text.split("\n")) {
-    const match = /^\s*([^#=\s][^=]*?)\s*=\s*(.*)$/.exec(line);
-    if (match) props.set(match[1], match[2].trim());
+    const at = line.indexOf("=");
+    const key = at === -1 ? "" : line.slice(0, at).trim();
+    if (key && !key.startsWith("#")) props.set(key, line.slice(at + 1).trim());
   }
   return {
     ...table,

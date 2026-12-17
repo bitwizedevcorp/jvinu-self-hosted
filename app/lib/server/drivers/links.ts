@@ -1,5 +1,6 @@
 import "server-only";
 import type { StoredConnection } from "../connections";
+import { trimEndOf } from "../../trim-end";
 
 /**
  * Which connections can hand out a provider's own signed links, kept beside the drivers that
@@ -17,7 +18,7 @@ export function storagePublicUrl(): string | null {
   if (!raw) return null;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.origin + url.pathname.replace(/\/+$/, "") : null;
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin + trimEndOf(url.pathname, "/") : null;
   } catch {
     return null;
   }

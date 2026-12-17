@@ -2,6 +2,7 @@ import "server-only";
 import { StorageUserError } from "./drivers/types";
 import { forbiddenHost } from "./egress";
 import { VaultConfigError } from "./vault";
+import { trimEndOf } from "../trim-end";
 
 export function fail(message: string, status: number) {
   return Response.json({ error: message }, { status });
@@ -92,7 +93,7 @@ export function cleanEndpoint(raw: unknown): string | null | undefined {
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   if (url.username || url.password || url.search || url.hash) return null;
   if (forbiddenHost(url.hostname)) return null;
-  return url.origin + url.pathname.replace(/\/+$/, "");
+  return url.origin + trimEndOf(url.pathname, "/");
 }
 
 /** Each cloud names buckets slightly differently; these are the rules the services enforce. */

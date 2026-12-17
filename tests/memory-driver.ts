@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { StorageUserError, type ByteRange, type Listing, type StorageDriver } from "../app/lib/server/drivers/types";
+import { codeUnitOrder } from "../app/lib/order";
 
 export type MemoryDriver = StorageDriver & {
   files: Map<string, Uint8Array>;
@@ -85,7 +86,7 @@ export function memoryDriver(
     },
     async listKeys(prefix, max) {
       counters.lists++;
-      const keys = [...files.keys()].filter((key) => key.startsWith(prefix)).sort();
+      const keys = [...files.keys()].filter((key) => key.startsWith(prefix)).sort(codeUnitOrder);
       return { keys: keys.slice(0, max), truncated: keys.length > max };
     },
     async stats(prefix) {

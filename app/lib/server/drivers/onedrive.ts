@@ -126,14 +126,19 @@ async function loginRequest<T extends { error?: string }>(
   return { ok: response.ok && !body.error, body };
 }
 
+/** `text` up to the first of `markers`, or all of it when none appears. */
+function beforeFirst(text: string, markers: string[]): string {
+  const cuts = markers.map((marker) => text.indexOf(marker)).filter((at) => at !== -1);
+  return cuts.length ? text.slice(0, Math.min(...cuts)) : text;
+}
+
 /**
  * Microsoft's own explanation, minus the trace IDs: the app registration is the user's, so
  * what's wrong with it ("…is not enabled for consumers", "…must contain client_secret") is
  * theirs to read.
  */
 function appProblem(body: { error?: string; error_description?: string }): StorageUserError {
-  const detail = (body.error_description ?? "")
-    .split(/\s*(?:Trace ID|Correlation ID|Timestamp):/)[0]
+  const detail = beforeFirst(body.error_description ?? "", ["Trace ID:", "Correlation ID:", "Timestamp:"])
     .replace(/^AADSTS\d+:\s*/, "")
     .trim()
     .slice(0, 300);

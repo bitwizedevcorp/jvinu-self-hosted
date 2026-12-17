@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { eachLimit, StorageUserError, type StorageDriver } from "../drivers/types";
 import { Duck, scratchRoot } from "./duck";
+import { trimEndOf } from "../../trim-end";
 
 /**
  * SQL over files in a bucket, on any provider. A query names files the way DuckDB does —
@@ -151,7 +152,7 @@ export function globMatcher(glob: string): (key: string) => boolean {
         // One character against one class: no backtracking to speak of.
         const set = new RegExp(`^[${body}]$`);
         at = step(at, (ch) => set.test(ch));
-        i = end;
+        i = end; // NOSONAR: skips past the [...] or {...} group just read
       } else if (c === "{" && glob.indexOf("}", i + 1) !== -1) {
         const join = state();
         let j = i;
@@ -163,7 +164,7 @@ export function globMatcher(glob: string): (key: string) => boolean {
           j = stop;
         } while (glob[j] === ",");
         at = join;
-        i = j;
+        i = j; // NOSONAR: skips past the [...] or {...} group just read
       } else at = step(at, (ch) => ch === c);
     }
     return [at, i];
@@ -344,7 +345,7 @@ async function checkStatement(connection: DuckDBConnection, sql: string): Promis
 }
 
 function trimSql(sql: string): string {
-  const trimmed = sql.trim().replace(/;+\s*$/, "");
+  const trimmed = trimEndOf(sql.trim(), "; \t\r\n");
   if (!trimmed) throw new StorageUserError("Write a query first.", 400);
   if (trimmed.length > SQL_MAX_LENGTH) throw new StorageUserError("That query is too long.", 400);
   return trimmed;

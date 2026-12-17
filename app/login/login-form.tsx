@@ -112,7 +112,7 @@ export function LoginForm({
             id="password"
             type="password"
             autoComplete="current-password"
-            autoFocus
+            autoFocus // NOSONAR: focuses the first field of the dialog or form the user just opened
             value={value}
             onChange={(event) => setValue(event.target.value)}
             aria-invalid={Boolean(error)}

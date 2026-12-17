@@ -157,7 +157,7 @@ export function FileTable({
       </thead>
       <tbody ref={bodyRef}>
         {paddingTop > 0 ? (
-          <tr aria-hidden="true">
+          <tr aria-hidden="true" /* NOSONAR: an empty spacer row of the virtual table; nothing in it can take focus */>
             <td colSpan={6} style={{ height: paddingTop, padding: 0 }} />
           </tr>
         ) : null}
@@ -286,7 +286,7 @@ export function FileTable({
           );
         })}
         {paddingBottom > 0 ? (
-          <tr aria-hidden="true">
+          <tr aria-hidden="true" /* NOSONAR: an empty spacer row of the virtual table; nothing in it can take focus */>
             <td colSpan={6} style={{ height: paddingBottom, padding: 0 }} />
           </tr>
         ) : null}

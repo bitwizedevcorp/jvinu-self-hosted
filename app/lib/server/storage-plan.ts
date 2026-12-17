@@ -16,6 +16,7 @@ import { driverFor } from "./drivers";
 import { S3_COMPATIBLE } from "./s3-compatible";
 import { sellerConfig } from "./store/seller";
 import { DEFAULT_BLOCK_PRICE_CENTS, MAX_BLOCKS, type Billing, type PlanStatus, type PlanView } from "../storage-plan";
+import { trimEndOf } from "../trim-end";
 
 /**
  * Buying storage: this server orders it from a storage seller (another jvinu with selling
@@ -46,7 +47,7 @@ export function storeUrl(): string | null {
 
 /** This server, as it can reach itself: the configured public URL, else the local port. */
 function selfUrl(): string {
-  const configured = (process.env.JVINU_PUBLIC_URL ?? "").replace(/\/+$/, "");
+  const configured = trimEndOf(process.env.JVINU_PUBLIC_URL ?? "", "/");
   return /^https?:\/\//.test(configured) ? configured : `http://localhost:${process.env.PORT || 3000}`;
 }
 
