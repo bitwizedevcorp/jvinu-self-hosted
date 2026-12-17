@@ -4,10 +4,12 @@
 #   2. waits for every check on test's latest commit: CodeQL, SonarCloud, Greptile and the
 #      security checks (security.yml runs on every push to test)
 #   3. all green → merges the pull request; anything red → stops, nothing is merged
-#   4. starts the security checks on dev's new commit, for "Promote dev to main"
+#   4. the merge is a push to dev, so the security checks run there for "Promote dev to main"
 #
-# Needs: Settings → Actions → General → "Allow GitHub Actions to create and approve pull
-# requests", so this workflow can open the pull request.
+# Needs the repository secret PROMOTE_TOKEN: a fine-grained personal access token for this
+# repository with Contents, Pull requests and Workflows set to read and write. The pull
+# request is opened and merged as that person, not as the github-actions bot: Greptile skips
+# pull requests opened by bots, and a bot's merge would start no workflows on dev.
 name: Promote test to dev
 
 on:
@@ -18,12 +20,9 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
   checks: read
   statuses: read
-  # To start the security checks on dev after the merge.
-  actions: write
 
 jobs:
   promote:
@@ -40,7 +39,13 @@ jobs:
 
       - name: Open or reuse test → dev
         id: pr
+        env:
+          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Add the repository secret PROMOTE_TOKEN (see the top of promote-to-dev.yml)."
+            exit 1
+          fi
           ahead=$(gh api "repos/$REPO/compare/dev...test" --jq .ahead_by)
           if [ "$ahead" = 0 ]; then
             echo "test has nothing that dev doesn't: nothing to promote." >> "$GITHUB_STEP_SUMMARY"
@@ -76,18 +81,9 @@ jobs:
       - name: Merge into dev
         if: steps.pr.outputs.url != ''
         env:
+          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
           URL: ${{ steps.pr.outputs.url }}
           SHA: ${{ steps.pr.outputs.sha }}
         run: |
           gh pr merge "$URL" --repo "$REPO" --merge --match-head-commit "$SHA"
-          echo "Merged test at \`${SHA:0:7}\` into dev." >> "$GITHUB_STEP_SUMMARY"
-
-      # A merge made with this workflow's token starts no workflows, so the checks on dev's
-      # new commit are started here. "Promote dev to main" waits for them.
-      - name: Run the security checks on dev
-        if: steps.pr.outputs.url != ''
-        run: |
-          base=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          head=$(gh api "repos/$REPO/commits/dev" --jq .sha)
-          gh workflow run security.yml --repo "$REPO" --ref dev -f base="$base" -f head="$head"
-          echo "Security checks started on dev (\`${head:0:7}\`). Next: **Promote dev to main**." >> "$GITHUB_STEP_SUMMARY"
+          echo "Merged test at \`${SHA:0:7}\` into dev. The security checks now run on dev; then run **Promote dev to main**." >> "$GITHUB_STEP_SUMMARY"

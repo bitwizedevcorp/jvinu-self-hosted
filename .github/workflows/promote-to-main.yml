@@ -9,8 +9,8 @@
 # A merge to main never builds images by itself: only this workflow, a v* tag, or running
 # "Release" by hand does.
 #
-# Needs: Settings → Actions → General → "Allow GitHub Actions to create and approve pull
-# requests", so this workflow can open the pull request.
+# Needs the repository secret PROMOTE_TOKEN (see promote-to-dev.yml): the pull request is
+# opened and merged as that person, so Greptile reviews it.
 name: Promote dev to main
 
 on:
@@ -21,8 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
   checks: read
   statuses: read
   # To start the release workflow after the merge.
@@ -72,8 +71,13 @@ jobs:
       - name: Merge dev into main
         if: steps.dev.outputs.ahead != ''
         env:
+          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
           SHA: ${{ steps.dev.outputs.sha }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Add the repository secret PROMOTE_TOKEN (see the top of promote-to-dev.yml)."
+            exit 1
+          fi
           url=$(gh pr list --repo "$REPO" --base main --head dev --state open --json url --jq '.[0].url // empty')
           if [ -z "$url" ]; then
             body=$(printf 'Promotes `dev` at %s to `main`: every check on that commit was green.\n\nMerged by **Promote dev to main**, which then publishes the `edge` image.\n' "$SHA")
