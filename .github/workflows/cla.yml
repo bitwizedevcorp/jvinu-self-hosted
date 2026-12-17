@@ -30,4 +30,5 @@ jobs:
           path-to-document: https://github.com/bitwizedevcorp/jvinu-self-hosted/blob/main/CLA.md
           # Signatures live on their own unprotected branch, so main can stay protected.
           branch: cla-signatures
-          allowlist: dependabot[bot],github-actions[bot]
+          # The maintainers own jvinu, so they have nothing to license to themselves.
+          allowlist: bitwizedevcorp,voicubogdan72,dependabot[bot],github-actions[bot]
