@@ -22,6 +22,91 @@ see [SECURITY.md](SECURITY.md).
 
 Licensed under the [GNU AGPL-3.0](LICENSE).
 
+## jvinu Home
+
+Turn a server, a Raspberry Pi or an old PC into a home server: jvinu, its own storage
+for your photos and documents, and HTTPS on your domain, with nothing to configure.
+
+**You need:**
+
+- Linux on amd64 or arm64 (a Raspberry Pi 4 or 5, an ARM VPS and old PCs all work), with
+  Docker and Docker Compose 2.24 or later;
+- a domain or subdomain with a DNS `A` record (and `AAAA`, for IPv6) pointing at this server;
+- ports 80 and 443 open to it. Nothing else needs to be reachable.
+
+**Install, in three steps:**
+
+```bash
+curl -fsSL https://github.com/bitwizedevcorp/jvinu-self-hosted/releases/latest/download/jvinu-compose.tar.gz | tar -xz && cd jvinu
+printf 'COMPOSE_PROFILES=home\nJVINU_DOMAIN=cloud.example.com\n' > .env
+docker compose up -d
+```
+
+Then open the link the server prints in its log when it starts (`docker compose logs jvinu`):
+`https://cloud.example.com/login?setup=…`. Choose the admin password there, and you're in.
+Photos and Documents are already connected. There's no default password anywhere, and the
+setup code is new on every start and stops working once the password is chosen.
+
+The two lines in `.env` keep the profile and the domain for restarts and upgrades. For a
+first try, one command does the same:
+`JVINU_DOMAIN=cloud.example.com docker compose --profile home up -d`. Without a domain,
+jvinu Home serves plain http on port 80 (for your own network, or to try it), and the app
+shows a warning until you set one.
+
+**What runs:**
+
+- **jvinu.** It's reached only through Caddy: the published port 3000 has nothing behind it.
+- **Garage**, the storage. Its S3 and admin APIs are reachable only on Docker's internal
+  network. On the first start jvinu makes two buckets, `photos` and `documents`, with one
+  access key allowed into those two only, and connects them as **Photos** and
+  **Documents**. They can't be disconnected.
+- **Caddy**, on ports 80 and 443. It gets and renews the certificate, and adds HSTS,
+  `nosniff` and frame-deny to every page.
+
+The secrets are made on the first start, from the system's random generator:
+- jvinu's master key, in the `jvinu-data` volume;
+- Garage's RPC secret and admin token, in `garage-secrets`.
+
+Each file is readable only by the service that uses it. None is in the image, the compose
+file or the logs. To use your own master key, set `JVINU_SECRET` in `.env`; it then wins.
+Every first-boot step checks before it creates, so a crash or a restart part-way simply
+goes through them again. `bootstrap.json` in `jvinu-data` is written last.
+
+To let S3 clients outside this server (rclone, a backup tool, a phone app) reach the
+storage, add `JVINU_S3_PUBLIC=true` to `.env` and a DNS record for `s3.cloud.example.com`.
+Caddy then serves Garage's S3 API there, with its own certificate. Garage's admin API stays
+private.
+
+**Where your data lives:** in Docker volumes, prefixed with the folder's name (`jvinu_`):
+
+| Volume | Holds |
+| --- | --- |
+| `jvinu-data` | jvinu's database, its master key, `bootstrap.json` |
+| `garage-data`, `garage-meta` | your files, and Garage's index of them |
+| `garage-secrets` | Garage's RPC secret and admin token |
+| `caddy-data`, `caddy-config` | the certificates (Caddy can fetch them again) |
+
+To keep files on a particular disk, set `JVINU_STORAGE_PATH` (and `JVINU_STORAGE_META_PATH`)
+in `.env` to a folder on it before the first start.
+
+**Back up** by stopping the stack and copying the volumes, then starting it again:
+
+```bash
+docker compose stop
+docker run --rm -v "$PWD":/backup \
+  -v jvinu_jvinu-data:/v/jvinu-data -v jvinu_garage-data:/v/garage-data \
+  -v jvinu_garage-meta:/v/garage-meta -v jvinu_garage-secrets:/v/garage-secrets \
+  busybox:1.38.0 tar -czf "/backup/jvinu-home-$(date +%F).tar.gz" -C /v .
+docker compose start
+```
+
+The archive holds the master key and everything it unlocks: keep it as safe as the server.
+Then copy it somewhere else, such as another disk, another machine or a cloud. **One disk
+is not a backup:** when it fails, the files and the backup go with it.
+
+**Upgrade:** `docker compose pull && docker compose up -d`. The volumes are kept, and nothing
+is set up a second time.
+
 ## Install with Docker
 
 The image is `ghcr.io/bitwizedevcorp/jvinu`, for linux/amd64 and linux/arm64 (Apple

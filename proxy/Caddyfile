@@ -1,14 +1,18 @@
-# HTTPS in front of jvinu (docker compose --profile proxy). Caddy gets and renews the
-# certificate for JVINU_DOMAIN by itself; ports 80 and 443 must reach this machine and the
-# domain's DNS must point here.
+# HTTPS in front of jvinu: docker compose --profile proxy, or --profile home. Caddy gets and
+# renews the certificate for JVINU_DOMAIN by itself; ports 80 and 443 must reach this
+# machine and the domain's DNS must point here.
+#
+#   JVINU_SITE      what Caddy serves: the domain, or, with no domain, localhost (proxy)
+#                   or plain http on port 80 (home)
+#   JVINU_UPSTREAM  where jvinu listens: jvinu:3000, or jvinu:3001 on a jvinu Home
 #
 # Post-quantum TLS: Caddy 2.10 is built with Go 1.25, whose TLS offers the hybrid
 # X25519MLKEM768 key exchange by default. Don't add a `tls { curves … }` setting: naming
 # curves replaces that default list, and would drop it.
-{$JVINU_DOMAIN} {
+{$JVINU_SITE:localhost} {
 	# Caddy sets X-Forwarded-For to the address it saw, replacing anything the client sent,
 	# so jvinu (with JVINU_TRUST_PROXY=1) can rate-limit per real sender.
-	reverse_proxy jvinu:3000 {
+	reverse_proxy {$JVINU_UPSTREAM:jvinu:3000} {
 		# Large uploads stream straight through; no buffering, no time limit on the body.
 		flush_interval -1
 		transport http {
@@ -17,10 +21,25 @@
 		}
 	}
 
+	# jvinu sets these itself; Caddy adds any that a response lacks ("?"), so they hold
+	# even on an error page. Not frame-deny on the file route: the PDF preview frames it
+	# from the same site, and that route sends its own frame-ancestors policy.
+	header {
+		?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		?X-Content-Type-Options nosniff
+		?Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	@pages not path_regexp ^/api/connections/[^/]+/object$
+	header @pages ?X-Frame-Options DENY
+
 	encode zstd gzip
-	header -Server
 	log {
 		output stdout
 		format console
 	}
 }
+
+# s3.<domain> for outside S3 clients, only on a jvinu Home with JVINU_S3_PUBLIC=true
+# (s3-true.caddy); otherwise s3-false.caddy, which is empty.
+import s3-{$JVINU_S3_PUBLIC:false}.caddy

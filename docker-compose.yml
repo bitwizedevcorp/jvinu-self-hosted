@@ -16,6 +16,12 @@
 # Your own storage on this machine, connected in jvinu as "My storage" automatically:
 #   docker compose --profile storage up -d        # see docs/run-your-own-storage.md
 #
+# jvinu Home: jvinu, its own storage (Photos and Documents) and HTTPS in one go, nothing to
+# configure; the master key is made in the jvinu-data volume (see "jvinu Home" in README.md):
+#   JVINU_DOMAIN=cloud.example.com docker compose --profile home up -d
+# Put COMPOSE_PROFILES=home and JVINU_DOMAIN in .env to keep them for restarts and upgrades.
+# Needs Docker Compose 2.24 or later.
+#
 # Optional local storage to try it against (no cloud account needed):
 #   docker compose --profile floci up -d   # S3, Azure, GCS and OCI emulators
 #   docker compose --profile minio up -d   # MinIO (S3)
@@ -28,17 +34,36 @@ services:
     restart: unless-stopped
     ports:
       # Behind the proxy, set JVINU_BIND=127.0.0.1 so only Caddy can reach jvinu directly.
+      # On a jvinu Home nothing listens here: jvinu moves to 3001, reached only by Caddy.
       - "${JVINU_BIND:-0.0.0.0}:${JVINU_PORT:-3000}:3000"
-    env_file: ${JVINU_ENV_FILE:-.env}
+    env_file:
+      # Optional, so jvinu Home starts with nothing to configure; everywhere else it holds
+      # JVINU_SECRET, without which jvinu says so and won't start.
+      - path: ${JVINU_ENV_FILE:-.env}
+        required: false
     environment:
       JVINU_DATA_DIR: /data
-      # Bundled storage. Inert without the storage profile: the token file never exists.
+      # Bundled storage. Inert without the storage or home profile: the token file never exists.
       JVINU_STORAGE_ADMIN_URL: http://garage:3903
       JVINU_STORAGE_S3_URL: http://garage:3900
       JVINU_STORAGE_ADMIN_TOKEN_FILE: /run/garage/admin_token
+      # jvinu Home. Inert without the home profile: neither file exists, and JVINU_SECRET in
+      # .env always wins over the file.
+      JVINU_HOME_FILE: /data/home
+      JVINU_SECRET_FILE: /data/secret
+      JVINU_DOMAIN:
     volumes:
       - jvinu-data:/data
       - garage-secrets:/run/garage:ro
+    depends_on:
+      # Only with the home or storage profile: jvinu starts once its key is made and
+      # Garage is up.
+      home-init:
+        condition: service_completed_successfully
+        required: false
+      garage:
+        condition: service_healthy
+        required: false
 
   # --- HTTPS in front of jvinu (profile: proxy) ----------------------------------------
   caddy:
@@ -48,20 +73,62 @@ services:
     depends_on: [jvinu]
     environment:
       # The name this server is reached at (its DNS must point here); localhost until it's set.
-      JVINU_DOMAIN: ${JVINU_DOMAIN:-localhost}
+      JVINU_SITE: ${JVINU_DOMAIN:-localhost}
+      JVINU_UPSTREAM: jvinu:3000
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./proxy:/etc/caddy:ro
       - caddy-data:/data
       - caddy-config:/config
+
+  # --- jvinu Home (profile: home) -------------------------------------------------------
+  # jvinu + Garage + Caddy. Only Caddy is published (80 and 443); jvinu and Garage are
+  # reachable on this compose network only.
+  home-init:
+    image: busybox:1.38.0
+    profiles: [home]
+    command: ["sh", "/init-home.sh"]
+    volumes:
+      - ./storage/init-home.sh:/init-home.sh:ro
+      - jvinu-data:/data
+
+  home-proxy:
+    image: caddy:2.10.2-alpine
+    profiles: [home]
+    restart: unless-stopped
+    depends_on:
+      jvinu:
+        condition: service_healthy
+    environment:
+      # With no domain: plain http on port 80, for a local network or a first try (the app
+      # shows a warning while it's like this).
+      JVINU_SITE: ${JVINU_DOMAIN:-http://}
+      JVINU_UPSTREAM: jvinu:3001
+      JVINU_DOMAIN: ${JVINU_DOMAIN:-}
+      # true: also s3.<domain> for S3 clients outside this server (proxy/s3-true.caddy).
+      JVINU_S3_PUBLIC: ${JVINU_S3_PUBLIC:-false}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./proxy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
   # --- Bundled storage (profile: storage) -------------------------------------------
   garage-init:
     image: busybox:1.38.0
-    profiles: [storage]
+    profiles: [storage, home]
     command: ["sh", "/init-secrets.sh"]
     volumes:
       - ./storage/init-secrets.sh:/init-secrets.sh:ro
@@ -69,7 +136,7 @@ services:
 
   garage:
     image: dxflrs/garage:v2.4.1
-    profiles: [storage]
+    profiles: [storage, home]
     restart: unless-stopped
     depends_on:
       garage-init:
@@ -81,6 +148,12 @@ services:
       - garage-secrets:/run/garage:ro
       - ${JVINU_STORAGE_META_PATH:-garage-meta}:/var/lib/garage/meta
       - ${JVINU_STORAGE_PATH:-garage-data}:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 6
 
   # Opt-in: publish the S3 API, e.g. COMPOSE_PROFILES=storage,storage-s3 in .env.
   garage-s3:

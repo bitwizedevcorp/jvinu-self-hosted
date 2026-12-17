@@ -276,6 +276,12 @@ export async function managedRow(managed: Managed): Promise<{ id: string; connec
   return row ? { id: row.id, connection: fromRow(row) ?? undefined } : undefined;
 }
 
+/** Every connection the server keeps of this kind, oldest first, decryptable or not. */
+export async function managedRows(managed: Managed): Promise<{ id: string; bucket: string; connection?: StoredConnection }[]> {
+  const rows = await (await db()).all<Row>(`select * from connections where managed = ? order by created_at, id`, [managed]);
+  return rows.map((row) => ({ id: row.id, bucket: row.bucket, connection: fromRow(row) ?? undefined }));
+}
+
 /** For server-owned connections only: point one at new keys or a new endpoint. */
 export async function retarget(
   id: string,

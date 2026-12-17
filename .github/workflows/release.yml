@@ -195,8 +195,8 @@ jobs:
           grep -q "JVINU_VERSION:-$version" bundle/jvinu/docker-compose.yml
           ! grep -q "^    build:" bundle/jvinu/docker-compose.yml
           cp .env.example bundle/jvinu/.env.example
-          cp proxy/Caddyfile bundle/jvinu/proxy/
-          cp storage/garage.toml storage/init-secrets.sh bundle/jvinu/storage/
+          cp proxy/Caddyfile proxy/s3-true.caddy proxy/s3-false.caddy bundle/jvinu/proxy/
+          cp storage/garage.toml storage/init-secrets.sh storage/init-home.sh bundle/jvinu/storage/
           cp LICENSE bundle/jvinu/
           tar -czf jvinu-compose.tar.gz -C bundle jvinu
 
