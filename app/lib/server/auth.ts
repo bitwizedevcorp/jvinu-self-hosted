@@ -264,6 +264,13 @@ export function sameOrigin(request: Request): boolean {
 
 const json = (body: unknown, status: number) => Response.json(body, { status });
 
+/** The CSRF token, compared in constant time; byte lengths first, so odd characters can't make it throw. */
+export function csrfMatches(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length > 0 && a.length === b.length && timingSafeEqual(a, b);
+}
+
 /**
  * Every API route starts here. Reads need a session; writes also need a same-origin
  * request carrying the session's CSRF token.
@@ -277,11 +284,7 @@ export async function requireUser(
   const user = await currentUser();
   if (!user) return json({ error: "Sign in to continue." }, 401);
   if (mutating) {
-    const token = request.headers.get("x-csrf-token") ?? "";
-    const ok =
-      sameOrigin(request) &&
-      token.length === user.csrf.length &&
-      timingSafeEqual(Buffer.from(token), Buffer.from(user.csrf));
+    const ok = sameOrigin(request) && csrfMatches(request.headers.get("x-csrf-token") ?? "", user.csrf);
     if (!ok) return json({ error: "This request didn't come from jvinu — reload the page and try again." }, 403);
     if (demoMode() && !demoAllowed) {
       return json({ error: "This is a read-only demo — browse, preview, query and compare. Install jvinu to make changes." }, 403);
@@ -347,6 +350,18 @@ export async function throttleKey(request: Request): Promise<string> {
 const attempts = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 15 * 60_000;
 const MAX_ATTEMPTS = 10;
+/**
+ * Wrong tries from every sender together, per 15 minutes. Without it, a sender changing its
+ * address (easy with IPv6) would get 10 more guesses each time. Browsers that have signed in
+ * before (a device cookie) aren't held by it, so a flood of guesses can't lock the owner out.
+ */
+export const MAX_GLOBAL_FAILURES = 50;
+const EVERYONE = "everyone";
+/** Counters kept at most: older ones go first; the shared count above still holds. */
+export const MAX_TRACKED_SENDERS = 10_000;
+
+/** For tests and diagnostics: how many counters are kept. */
+export const trackedSenders = () => attempts.size;
 
 /**
  * Forwarded-for headers can be set by anyone talking to the app directly, so they're
@@ -355,21 +370,59 @@ const MAX_ATTEMPTS = 10;
  */
 export function clientAddress(request: Request): string {
   if (process.env.JVINU_TRUST_PROXY !== "1") return "all";
-  return (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown";
+  const raw = (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown";
+  return addressBucket(raw);
 }
+
+/**
+ * One sender as limits see it: an IPv4 address as it is, an IPv6 address by its /64 (one
+ * home or server gets a whole /64, so each of its addresses isn't a new sender).
+ */
+export function addressBucket(address: string): string {
+  const bare = address.trim().replace(/^\[|\](:\d+)?$/g, "").replace(/%.*$/, "").toLowerCase();
+  if (!bare.includes(":")) return bare;
+  const mapped = /^(?:0*:)*:?ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(bare);
+  if (mapped) return mapped[1];
+  const [head, tail] = bare.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail === undefined ? [] : tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  if (groups.length !== 8 || !groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return bare;
+  return `${groups
+    .slice(0, 4)
+    .map((group) => Number.parseInt(group, 16).toString(16))
+    .join(":")}::/64`;
+}
+
+const over = (key: string, max: number, now: number) => {
+  const entry = attempts.get(key);
+  return Boolean(entry && entry.resetAt >= now && entry.count >= max);
+};
 
 export function throttled(key: string): boolean {
   const now = Date.now();
+  if (over(key, MAX_ATTEMPTS, now)) return true;
+  return !key.startsWith("device:") && over(EVERYONE, MAX_GLOBAL_FAILURES, now);
+}
+
+function bump(key: string, now: number) {
   const entry = attempts.get(key);
-  if (!entry || entry.resetAt < now) return false;
-  return entry.count >= MAX_ATTEMPTS;
+  if (!entry || entry.resetAt < now) {
+    attempts.delete(key); // re-added last, so the oldest counters are the first ones dropped
+    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
+  } else entry.count += 1;
 }
 
 export function recordFailure(key: string) {
   const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || entry.resetAt < now) attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-  else entry.count += 1;
+  bump(key, now);
+  if (!key.startsWith("device:")) bump(EVERYONE, now);
+  if (attempts.size <= MAX_TRACKED_SENDERS) return;
+  for (const [tracked, entry] of attempts) if (entry.resetAt < now) attempts.delete(tracked);
+  for (const tracked of attempts.keys()) {
+    if (attempts.size <= MAX_TRACKED_SENDERS) break;
+    if (tracked !== EVERYONE) attempts.delete(tracked);
+  }
 }
 
 export function clearFailures(key: string) {

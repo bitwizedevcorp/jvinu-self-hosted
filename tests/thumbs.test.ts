@@ -96,6 +96,39 @@ describe("thumbnail cache", () => {
     expect(reads.get("burst.jpg")).toBe(1);
   });
 
+  it("downloads at most a few originals at a time, however many thumbnails are asked for", async () => {
+    const { thumbnailFor, MAX_PARALLEL_READS } = await import("../app/lib/server/thumbs");
+    const image = await noisyJpeg(7);
+    const files = new Map(Array.from({ length: 20 }, (_, i) => [`many/${i}.jpg`, Buffer.concat([image, Buffer.from([i])])] as const));
+    const { driver } = fakeDriver(files);
+    // Count how many originals are being downloaded at the same moment.
+    let active = 0;
+    let most = 0;
+    const read = driver.read.bind(driver);
+    driver.read = async (key, range) => {
+      active += 1;
+      most = Math.max(most, active);
+      const object = await read(key, range);
+      const reader = object.stream.getReader();
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 5)); // a slow provider
+          const { value, done } = await reader.read();
+          if (done) {
+            active -= 1;
+            return controller.close();
+          }
+          controller.enqueue(value);
+        },
+      });
+      return { ...object, stream };
+    };
+    const results = await Promise.all([...files.keys()].map((key) => thumbnailFor(driver, "conn", key, "v1")));
+    expect(results.every((result) => result && result.length > 0)).toBe(true);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(MAX_PARALLEL_READS);
+  }, 60_000);
+
   it("makes a new thumbnail for a new version", async () => {
     const { thumbnailFor } = await import("../app/lib/server/thumbs");
     const files = new Map([["changing.jpg", await noisyJpeg(1)]]);
