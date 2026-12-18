@@ -1,15 +1,16 @@
 # Promote test to dev, by hand: Actions → "Promote test to dev" → Run workflow.
 #
 #   1. opens (or reuses) the pull request test → dev
-#   2. waits for every check on test's latest commit: CodeQL, SonarCloud, Greptile and the
-#      security checks (security.yml runs on every push to test)
+#   2. waits for every check on test's latest commit: CodeQL, SonarCloud and the security
+#      checks (security.yml runs on every push to test). Greptile isn't part of it, whatever
+#      it reports: it's asked for only when releasing ("Promote dev to main").
 #   3. all green → merges the pull request; anything red → stops, nothing is merged
 #   4. the merge is a push to dev, so the security checks run there for "Promote dev to main"
 #
 # Needs the repository secret PROMOTE_TOKEN: a fine-grained personal access token for this
 # repository with Contents, Pull requests and Workflows set to read and write. The pull
-# request is opened and merged as that person, not as the github-actions bot: Greptile skips
-# pull requests opened by bots, and a bot's merge would start no workflows on dev.
+# request is opened and merged as that person, not as the github-actions bot: pull requests
+# a bot opens start no checks of their own, and a bot's merge would start no workflows on dev.
 # Whoever holds this token can merge into main and edit workflows: give it a short expiry,
 # rotate it, and revoke it at once if it may have leaked.
 name: Promote test to dev
@@ -68,10 +69,12 @@ jobs:
         if: steps.pr.outputs.url != ''
         env:
           SELF: Promote test to dev
+          IGNORE: |
+            Greptile Review
+            Greptile Security
           REQUIRED: |
             CodeQL
             SonarCloud Code Analysis
-            Greptile Review
             Types, lint and tests
             npm audit
             Dependency review

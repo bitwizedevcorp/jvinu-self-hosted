@@ -4,8 +4,10 @@
 #   1. looks once at dev's latest checks: anything red or still running → stops, nothing is
 #      merged or released (they were all waited for by "Promote test to dev")
 #   2. works out the next version from the latest v* tag: patch, minor or major
-#   3. merges dev into main through a pull request
-#   4. tags main's new commit (v1.2.3); the tag starts "Release", which builds amd64 and
+#   3. opens the pull request dev → main; with "Review with Greptile" ticked, asks Greptile to
+#      review it and stops unless Greptile passes it (off by default: Greptile costs credits)
+#   4. merges it
+#   5. tags main's new commit (v1.2.3); the tag starts "Release", which builds amd64 and
 #      arm64, scans and signs them, publishes 1.2.3, 1.2, 1 and latest to GHCR (and Docker
 #      Hub), and makes the GitHub release with the install bundle
 #
@@ -21,6 +23,10 @@ on:
         type: choice
         options: [patch, minor, major]
         default: patch
+      greptile:
+        description: "Review with Greptile before releasing (uses Greptile credits)"
+        type: boolean
+        default: false
 
 concurrency:
   group: promote-to-main
@@ -70,6 +76,10 @@ jobs:
         env:
           TIMEOUT_MINUTES: "0"
           SELF: Promote dev to main
+          # Asked for below, only when wanted.
+          IGNORE: |
+            Greptile Review
+            Greptile Security
           REQUIRED: |
             SonarCloud Code Analysis
             CodeQL
@@ -104,9 +114,8 @@ jobs:
           echo "v$latest → v$version ($BUMP)" >> "$GITHUB_STEP_SUMMARY"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # --match-head-commit: if dev moved since it was checked, GitHub refuses the merge.
-      - name: Merge dev into main
-        id: merge
+      - name: Open dev → main
+        id: pr
         if: steps.dev.outputs.sha != ''
         env:
           GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
@@ -119,10 +128,38 @@ jobs:
             body=$(printf 'Releases `dev` at %s as **v%s**.\n\n%s\n\nMerged by **Promote dev to main**, which then tags it and publishes the images.\n' "$SHA" "$VERSION" "$commits")
             url=$(gh pr create --repo "$REPO" --base main --head dev --title "Release v$VERSION" --body "$body")
           fi
-          gh pr merge "$url" --repo "$REPO" --merge --match-head-commit "$SHA"
-          main=$(gh pr view "$url" --repo "$REPO" --json mergeCommit --jq .mergeCommit.oid)
+          echo "Pull request: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # Only when ticked: Greptile reviews when it's asked to on the pull request, and must
+      # pass dev's commit. Nothing is merged or released otherwise.
+      - name: Review with Greptile
+        if: steps.dev.outputs.sha != '' && inputs.greptile
+        env:
+          URL: ${{ steps.pr.outputs.url }}
+          SHA: ${{ steps.dev.outputs.sha }}
+          PROMOTE: ${{ secrets.PROMOTE_TOKEN }}
+          TIMEOUT_MINUTES: "30"
+          SELF: Promote dev to main
+          REQUIRED: |
+            Greptile Review
+        run: |
+          GH_TOKEN="$PROMOTE" gh pr comment "$URL" --repo "$REPO" --body "@greptileai review"
+          bash .github/scripts/wait-for-checks.sh "$SHA"
+
+      # --match-head-commit: if dev moved since it was checked, GitHub refuses the merge.
+      - name: Merge dev into main
+        id: merge
+        if: steps.dev.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
+          URL: ${{ steps.pr.outputs.url }}
+          SHA: ${{ steps.dev.outputs.sha }}
+        run: |
+          gh pr merge "$URL" --repo "$REPO" --merge --match-head-commit "$SHA"
+          main=$(gh pr view "$URL" --repo "$REPO" --json mergeCommit --jq .mergeCommit.oid)
           [ -n "$main" ] || { echo "::error::The merge commit isn't known yet."; exit 1; }
-          echo "Merged dev at \`${SHA:0:7}\` into main ($url)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Merged dev at \`${SHA:0:7}\` into main." >> "$GITHUB_STEP_SUMMARY"
           echo "main=$main" >> "$GITHUB_OUTPUT"
 
       # Made as a person (PROMOTE_TOKEN), so the tag starts "Release" by itself; if it
