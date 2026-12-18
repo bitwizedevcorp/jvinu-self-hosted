@@ -5,8 +5,10 @@
 #
 #   push a tag v1.2.3  → ghcr.io/bitwizedevcorp/jvinu:1.2.3, :1.2, :1 and :latest, plus a
 #                        GitHub release with the compose bundle
-#   run on main        → :edge. Never on its own when main changes: "Promote dev to main"
-#                        starts it after merging, or run it by hand (Actions → Release).
+#   run by hand on main → :edge (optional; releases come from tags)
+#
+# "Promote dev to main" makes the tag: it merges dev into main, tags it with the next
+# version and this workflow runs on that tag. A merge to main alone builds nothing.
 #
 # Docker Hub mirror: set the repository variable DOCKERHUB_IMAGE (e.g. "jvinu/jvinu") and the
 # secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN; without them only GHCR is published.

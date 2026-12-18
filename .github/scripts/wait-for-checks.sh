@@ -49,7 +49,7 @@ while :; do
   # was skipped (e.g. dependency review in a run started without its inputs) fails.
   missing=""
   while IFS= read -r name; do
-    [ -z "$name" ] && continue
+    [[ -z "$name" ]] && continue
     if ! jq -e --arg n "$name" 'any(.[]; .name == $n)' "$work/all.json" > /dev/null; then
       missing+="- $name"$'\n'
     elif ! jq -e --arg n "$name" '[.[] | select(.name == $n) | .state] | any(. == "pending") or all(. == "success")' "$work/all.json" > /dev/null; then
@@ -57,16 +57,16 @@ while :; do
     fi
   done <<< "${REQUIRED:-}"
 
-  if [ -n "$failed" ]; then
+  if [[ -n "$failed" ]]; then
     failed=${failed#$'\n'}
     report "**Not green:**" "$failed" "" "Nothing was merged. Fix it, push, and run this again."
     exit 1
   fi
-  if [ -z "$pending" ] && [ -z "$missing" ]; then
+  if [[ -z "$pending" ]] && [[ -z "$missing" ]]; then
     report "All green."
     exit 0
   fi
-  if [ "$SECONDS" -ge "$deadline" ]; then
+  if [[ "$SECONDS" -ge "$deadline" ]]; then
     report "**Still running:**" "${pending:-none}" "**Never started:**" "${missing:-none}" "" \
       "Gave up waiting; nothing was merged. Run this again once they finish."
     exit 1

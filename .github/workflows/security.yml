@@ -5,17 +5,19 @@
 #
 #   push to test               → all of them; dependency review of everything test adds over dev
 #   push to dev                → all of them; dependency review of everything dev adds over main
-#   pull request to dev / main → all of them, with dependency review of the pull request
+#   pull request to test, dev  → all of them, with dependency review of the pull request
+#   or main                      (a feature's pull request into test included)
 #   started by a promotion     → all of them, with dependency review from `base` to `head`
 #
-# "Promote test to dev" and "Promote dev to main" merge only when every one of them is green.
+# "Promote test to dev" merges only when every one of them is green; "Promote dev to main"
+# releases only when they're green on dev.
 name: Security checks
 
 on:
   push:
     branches: [test, dev]
   pull_request:
-    branches: [dev, main]
+    branches: [test, dev, main]
   workflow_dispatch:
     inputs:
       base:
