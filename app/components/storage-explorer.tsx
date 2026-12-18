@@ -1061,12 +1061,13 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
   /** Throws with a readable message; the dialog shows it and stays open. */
   async function connectProvider(values: ConnectValues) {
     // The dialog already speaks the server's field names for the chosen cloud.
-    const { readOnly: readOnlyFlag, providerEncryption, encrypt, ...fields } = values;
+    const { readOnly: readOnlyFlag, providerEncryption, encrypt, encryptNames, ...fields } = values;
     const connection = await api.create({
       ...fields,
       readOnly: readOnlyFlag === "true",
       providerEncryption: providerEncryption === "true",
       encrypt: encrypt === "true",
+      encryptNames: encryptNames !== "false",
     });
     setConnections((current) => [...current, connection]);
     setOpenProviders((open) => [...open, connection.id]);

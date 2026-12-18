@@ -120,7 +120,9 @@ export function ConnectionSettingsDialog({
             </h3>
             <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
               {connection.encrypted
-                ? `On. Files are encrypted here with your passphrase (rclone crypt) before ${providerName} stores them; names stay readable. It was set when this connection was made and can't be changed.`
+                ? `On. Files are encrypted here with your passphrase (rclone crypt) before ${providerName} stores them; ${
+                    connection.encryptedNames ? "their names are encrypted too" : "their names stay readable"
+                  }. It was set when this connection was made and can't be changed.`
                 : "Off. It can only be chosen when connecting: to encrypt with a passphrase, connect an empty bucket with “Encrypt files with a passphrase” ticked."}
             </p>
           </section>

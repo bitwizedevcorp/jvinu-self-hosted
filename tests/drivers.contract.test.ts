@@ -16,7 +16,7 @@ import * as common from "oci-common";
 import * as objectstorage from "oci-objectstorage";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureBucket, garage, prepareGarage } from "../app/lib/server/bundled-storage";
-import { deriveDataKey, encryptedSize } from "../app/lib/server/crypt";
+import { dataKeyOf, deriveKey, encryptedSize, nameCipher } from "../app/lib/server/crypt";
 import { azureDriver } from "../app/lib/server/drivers/azure";
 import { checkEncryptedBucket, cryptDriver } from "../app/lib/server/drivers/crypt";
 import { dropboxDriver, dropboxFolder, exchangeDropboxCode } from "../app/lib/server/drivers/dropbox";
@@ -105,6 +105,8 @@ type Harness = {
   encryptingDriver?(bucket: string): StorageDriver;
   /** For jvinu encryption: the cloud's own driver underneath, to see what's really stored. */
   raw?(bucket: string): StorageDriver;
+  /** For jvinu encryption: names are encrypted too (rclone's standard name encryption). */
+  names?: boolean;
 };
 
 const oci = (() => {
@@ -279,19 +281,25 @@ const HARNESSES: Harness[] = [
 // jvinu encryption runs over any driver: the whole contract again, through it, on S3 and
 // on a driver that's nothing like S3.
 const CRYPT_PASSPHRASE = "contract passphrase, not a secret";
-const CRYPT_KEY = await deriveDataKey(CRYPT_PASSPHRASE);
-function encrypted(name: string): Harness {
+const CRYPT_MATERIAL = await deriveKey(CRYPT_PASSPHRASE);
+const CRYPT_KEY = dataKeyOf(CRYPT_MATERIAL);
+const CRYPT_NAMES = nameCipher(CRYPT_MATERIAL);
+function encrypted(name: string, names = false): Harness {
   const base = HARNESSES.find((harness) => harness.name === name)!;
   return {
-    name: `${name}-crypt`,
+    name: `${name}-crypt${names ? "-names" : ""}`,
     endpoint: base.endpoint,
     createBucket: base.createBucket,
     deleteBucket: base.deleteBucket,
-    driver: (bucket) => cryptDriver(base.driver(bucket), CRYPT_KEY),
+    driver: (bucket) => cryptDriver(base.driver(bucket), CRYPT_KEY, names ? CRYPT_NAMES : undefined),
     raw: base.driver,
+    names,
   };
 }
-HARNESSES.push(encrypted("s3"), encrypted("dropbox"), encrypted("gdrive"));
+// With names readable and with names encrypted, on every driver kind (memory always runs).
+for (const name of ["memory", "s3", "dropbox", "gdrive"]) HARNESSES.push(encrypted(name), encrypted(name, true));
+/** Where an encrypted harness stores a file: its encrypted path, or the path plus ".bin". */
+const storedAs = (harness: Harness, key: string) => (harness.names ? key.split("/").map((segment) => CRYPT_NAMES.encrypt(segment)).join("/") : `${key}.bin`);
 
 const text = (value: string) => new TextEncoder().encode(value);
 const pattern = (length: number) => new Uint8Array(length).map((_, i) => (i * 31) % 251);
@@ -582,18 +590,23 @@ describe.each(HARNESSES.map((harness, index) => ({ harness, up: status[index] })
       const raw = harness.raw!(bucket);
       const secret = `attack at dawn ${"·".repeat(200)}`;
       await driver.write("vault/plain.txt", text(secret), "text/plain");
-      const stored = await readAll(raw, "vault/plain.txt.bin");
+      const where = storedAs(harness, "vault/plain.txt");
+      const stored = await readAll(raw, where);
       expect(stored.subarray(0, 8).toString("latin1")).toBe("RCLONE\0\0");
       expect(stored.length).toBe(encryptedSize(Buffer.byteLength(secret)));
       expect(stored.includes(Buffer.from("attack at dawn"))).toBe(false);
-      expect((await raw.listKeys("vault/", 10)).keys).toEqual(["vault/plain.txt.bin"]);
-      // Another passphrase opens nothing.
-      const stranger = cryptDriver(raw, await deriveDataKey("someone else's passphrase"));
-      await expect(readAll(stranger, "vault/plain.txt")).rejects.toMatchObject({ status: 422 });
+      const folder = where.slice(0, where.indexOf("/") + 1);
+      expect((await raw.listKeys(folder, 10)).keys).toEqual([where]);
+      // With names encrypted, the provider sees neither "vault" nor "plain.txt".
+      if (harness.names) expect((await raw.listKeys("", 100)).keys.some((key) => /vault|plain/.test(key))).toBe(false);
+      // Another passphrase opens nothing (and, with names encrypted, doesn't even find it).
+      const otherMaterial = await deriveKey("someone else's passphrase");
+      const stranger = cryptDriver(raw, dataKeyOf(otherMaterial), harness.names ? nameCipher(otherMaterial) : undefined);
+      await expect(readAll(stranger, "vault/plain.txt")).rejects.toMatchObject({ status: harness.names ? 404 : 422 });
       // Files it didn't write stay out of its view, as with rclone.
-      await raw.write("vault/stray.txt", text("left as it is"), "text/plain");
+      await raw.write(`${folder}stray.txt`, text("left as it is"), "text/plain");
       expect((await listAll(driver, "vault/")).files).toEqual(["vault/plain.txt"]);
-      await raw.remove(["vault/stray.txt", "vault/plain.txt.bin"]);
+      await raw.remove([`${folder}stray.txt`, where]);
     });
 
     it.runIf(Boolean(harness.raw))("seeks anywhere in a large file, as a video player does", async () => {
@@ -625,16 +638,20 @@ describe.each(HARNESSES.map((harness, index) => ({ harness, up: status[index] })
     it.runIf(Boolean(harness.raw))("checks a passphrase against what's already there before connecting", async () => {
       const raw = harness.raw!(bucket);
       await driver.write("check/note.txt", text("opened with the right passphrase"));
-      await expect(checkEncryptedBucket(raw, CRYPT_KEY, "bucket")).resolves.toMatchObject({ encryptedFiles: expect.any(Number) });
-      const wrong = await deriveDataKey("not the passphrase");
+      // What's there decides the naming, whatever is asked for.
+      const names = harness.names ? "standard" : "off";
+      for (const wanted of ["off", "standard"] as const) {
+        await expect(checkEncryptedBucket(raw, CRYPT_MATERIAL, "bucket", wanted)).resolves.toMatchObject({ encryptedFiles: expect.any(Number), names });
+      }
+      const wrong = await deriveKey("not the passphrase");
       await expect(checkEncryptedBucket(raw, wrong, "bucket")).rejects.toMatchObject({ status: 422 });
-      await raw.write("check/plain.txt", text("never encrypted"));
-      await expect(checkEncryptedBucket(raw, CRYPT_KEY, "bucket")).rejects.toMatchObject({ status: 409 });
-      await raw.remove(["check/plain.txt", "check/note.txt.bin"]);
+      await raw.write("check-plain.txt", text("never encrypted"));
+      await expect(checkEncryptedBucket(raw, CRYPT_MATERIAL, "bucket")).rejects.toMatchObject({ status: 409 });
+      await raw.remove(["check-plain.txt", storedAs(harness, "check/note.txt")]);
     });
 
     // rclone itself, against the same bucket: what jvinu wrote, rclone reads; and back.
-    it.runIf(harness.name === "s3-crypt" && process.env.JVINU_TEST_RCLONE === "1")(
+    it.runIf(harness.name.startsWith("s3-crypt") && process.env.JVINU_TEST_RCLONE === "1")(
       "interoperates with rclone on the same bucket",
       async () => {
         const image = "rclone/rclone:1.75";
@@ -655,8 +672,8 @@ describe.each(HARNESSES.map((harness, index) => ({ harness, up: status[index] })
               "-e", "RCLONE_CONFIG_SECRET_TYPE=crypt",
               "-e", `RCLONE_CONFIG_SECRET_REMOTE=store:${bucket}`,
               "-e", `RCLONE_CONFIG_SECRET_PASSWORD=${obscured}`,
-              "-e", "RCLONE_CONFIG_SECRET_FILENAME_ENCRYPTION=off",
-              "-e", "RCLONE_CONFIG_SECRET_DIRECTORY_NAME_ENCRYPTION=false",
+              "-e", `RCLONE_CONFIG_SECRET_FILENAME_ENCRYPTION=${harness.names ? "standard" : "off"}`,
+              "-e", `RCLONE_CONFIG_SECRET_DIRECTORY_NAME_ENCRYPTION=${harness.names ? "true" : "false"}`,
               image, ...args,
             ],
             { input, maxBuffer: 16 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] },

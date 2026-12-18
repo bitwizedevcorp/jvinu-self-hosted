@@ -25,7 +25,8 @@ This protects the provider's disks. It does not keep your files from the provide
 ## jvinu encryption
 
 Turn it on when you connect: tick **Encrypt files with a passphrase**. jvinu then encrypts
-every file on this server before uploading it, and decrypts it on the way back. The bucket
+every file on this server before uploading it, and decrypts it on the way back. Unless you
+untick **Encrypt file and folder names too**, it encrypts their names as well. The bucket
 only ever holds ciphertext. Everything else works as before: browsing, previews, video
 seeking, search, thumbnails, copies, moves and analytics.
 
@@ -47,6 +48,9 @@ rclone.
   connection only shows the files it can decrypt, so jvinu refuses a bucket that already
   holds unencrypted files rather than hide them from you.
 - **Choose a passphrase of at least 12 characters.** A few unrelated words work well.
+- **With names encrypted, keep names under about 140 characters.** An encrypted name is
+  longer than the original, and most providers refuse names over 255 characters. jvinu
+  says so when a name is too long, rather than fail half-way.
 - **It's set for good.** The passphrase can't be changed, and encryption can't be turned
   off on that connection. rclone has the same rule, because the key comes from the
   passphrase. To move to a new passphrase, connect a new empty bucket and copy the files
@@ -54,12 +58,23 @@ rclone.
 
 ### What stays visible
 
-Version 1 encrypts file **contents** only. The provider can still see:
+With names encrypted, which is the default for new connections, the provider sees a tree of
+meaningless names such as `2hg60qedesor3egoruk7j32r54`. It can still see:
 
-- file and folder **names**, which are stored as they are, plus a `.bin` suffix;
-- roughly how **large** each file is (encryption adds 32 bytes per file, plus 16 bytes per
-  64 KiB);
+- how many files and folders there are, and which folder each is in;
+- roughly how **long** each name is, and roughly how **large** each file is (encryption
+  adds 32 bytes per file, plus 16 bytes per 64 KiB);
 - when files were **uploaded or changed**.
+
+The same name always encrypts the same way under one passphrase. That is what lets a folder
+be found by its name, and it also means the provider can tell that two files have the same
+name, though not what it is.
+
+With names left readable (connections made before names could be encrypted, or with the
+option unticked), the provider also sees every file and folder **name**, stored as it is
+plus a `.bin` suffix. A connection keeps its setting for good: to encrypt the names of an
+existing connection, connect a new empty bucket with names encrypted and copy the files
+across.
 
 ### What changes in the app
 
@@ -85,29 +100,34 @@ your files. This feature protects you from the storage provider, not from your o
 
 ### Already using rclone crypt?
 
-jvinu can connect a bucket that rclone already encrypts, provided rclone leaves names
-readable:
-
-```ini
-filename_encryption = off
-directory_name_encryption = false
-```
+jvinu can connect a bucket that rclone already encrypts, with rclone's default settings
+(names encrypted: `filename_encryption = standard`, `directory_name_encryption = true`) or
+with names left readable (`filename_encryption = off`, `directory_name_encryption = false`).
 
 When connecting, tick **rclone already encrypts this bucket**. Enter the same password and,
-if you set one, the salt (rclone's `password2`). jvinu opens one of the existing files
-first and refuses the connection if the passphrase doesn't decrypt it.
+if you set one, the salt (rclone's `password2`). jvinu looks at the files already there,
+uses the same naming as rclone did, and opens one of them first. It refuses the connection
+if the passphrase doesn't decrypt it.
 
-Buckets that rclone wrote with encrypted names (`standard` or `obfuscate`) can't be read by
-this version.
+Not supported: rclone's `obfuscate` name mode, the `base64` and `base32768` name encodings,
+and `directory_name_encryption = false` together with `standard`.
 
 ### Reading your files without jvinu
 
 You need [rclone](https://rclone.org/downloads/) and the passphrase. First set up a remote
 for the storage itself (the provider's [rclone page](https://rclone.org/overview/)
-explains the options). Then add a crypt remote on top of it:
+explains the options). Then add a crypt remote on top of it.
+
+With names encrypted (the connection's settings say which), rclone's defaults are right:
 
 ```bash
 rclone config create mycloud s3 provider=AWS access_key_id=… secret_access_key=… region=eu-west-1
+rclone config create my-vault crypt remote=mycloud:my-bucket password='your passphrase' --obscure
+```
+
+With names readable, say so:
+
+```bash
 rclone config create my-vault crypt \
   remote=mycloud:my-bucket \
   filename_encryption=off \
@@ -120,7 +140,8 @@ Add `password2='your salt'` (before `--obscure`) only if you gave jvinu a salt.
 flag, rclone has to guess whether the value is already obscured, and a long passphrase can
 fool it.
 
-The result in `rclone.conf`:
+The result in `rclone.conf`, for names readable (with names encrypted, the two
+`filename_…` and `directory_…` lines aren't there):
 
 ```ini
 [my-vault]
@@ -151,9 +172,14 @@ The file format follows rclone's:
 - **Tampering:** a changed byte fails authentication, so a tampered file is refused rather
   than shown.
 - **Byte ranges:** a range read, as when a video seeks, fetches only the blocks it needs.
+- **Names:** each part of a path is encrypted on its own: padded to 16 bytes (PKCS#7),
+  encrypted with AES-256 in EME mode (a wide-block mode, so every output byte depends on
+  every input byte) under the name key and tweak derived with the content key, then written
+  in lowercase base32. This is rclone's `standard` mode.
 
 The implementation is jvinu's own, written from rclone's format documentation. It is
-tested against files made by rclone 1.75, and against rclone itself, in both directions.
+tested against files and names made by rclone 1.75, and against rclone itself, in both
+directions, with names readable and encrypted.
 
 To run those tests locally:
 

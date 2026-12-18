@@ -560,6 +560,8 @@ export function AddProviderDialog({
   const [atRest, setAtRest] = useState(false);
   // jvinu encryption: the passphrase stays in this dialog until it's sent, then is dropped.
   const [encrypt, setEncrypt] = useState(false);
+  // Names too, unless unticked: the provider then learns neither contents nor names.
+  const [encryptNames, setEncryptNames] = useState(true);
   const [passphrase, setPassphrase] = useState({ value: "", again: "", salt: "", fromRclone: false, shown: false, kept: false });
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -587,6 +589,7 @@ export function AddProviderDialog({
     setReadOnly(true);
     setAtRest(false);
     setEncrypt(false);
+    setEncryptNames(true);
     setPassphrase({ value: "", again: "", salt: "", fromRclone: false, shown: false, kept: false });
   }
 
@@ -659,6 +662,8 @@ export function AddProviderDialog({
         // Exactly as typed, as rclone takes it.
         payload.encrypt = "true";
         payload.passphrase = passphrase.value;
+        // An rclone store keeps whichever naming it already has; the server finds out which.
+        payload.encryptNames = encryptNames || passphrase.fromRclone ? "true" : "false";
         if (passphrase.fromRclone && passphrase.salt) payload.passphraseSalt = passphrase.salt;
       }
       for (const field of schema.fields) {
@@ -968,6 +973,21 @@ export function AddProviderDialog({
                   />
                 </Field>
 
+                {passphrase.fromRclone ? null : (
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={encryptNames}
+                      onChange={(event) => setEncryptNames(event.target.checked)}
+                      className="mt-0.5 size-4 cursor-pointer accent-[var(--accent-fill)]"
+                    />
+                    <span className="text-[12.5px] text-ink-muted">
+                      <span className="font-medium text-ink">Encrypt file and folder names too</span> (recommended). {preset.name} then
+                      sees neither what&rsquo;s in your files nor what they&rsquo;re called. Each name can be up to about 140 characters.
+                    </span>
+                  </label>
+                )}
+
                 <label className="flex cursor-pointer items-start gap-3">
                   <input
                     type="checkbox"
@@ -977,7 +997,8 @@ export function AddProviderDialog({
                   />
                   <span className="text-[12.5px] text-ink-muted">
                     <span className="font-medium text-ink">rclone already encrypts this {schema.bucketLabel.replace(/ name$/, "").toLowerCase()}.</span>{" "}
-                    Its file names must be left unencrypted (<code className="font-mono text-[11.5px]">filename_encryption = off</code>).
+                    jvinu reads it as it is, with names encrypted (rclone&rsquo;s default) or not (
+                    <code className="font-mono text-[11.5px]">filename_encryption = off</code>).
                   </span>
                 </label>
                 {passphrase.fromRclone ? (
@@ -1005,7 +1026,11 @@ export function AddProviderDialog({
                       Nobody can reset it — not jvinu, not {preset.name}. This server keeps a sealed copy of the key, but if its data or
                       JVINU_SECRET is lost, the passphrase is the only way back in (here or with rclone).
                     </li>
-                    <li>File and folder names stay readable; only what&rsquo;s inside the files is encrypted.</li>
+                    <li>
+                      {encryptNames || passphrase.fromRclone
+                        ? `${preset.name} can still see roughly how big each file is, and when it changed.`
+                        : "File and folder names stay readable; only what’s inside the files is encrypted."}
+                    </li>
                     <li>There are no direct links: previews, downloads and shares are all served through jvinu.</li>
                     <li>It&rsquo;s set for good: the passphrase can&rsquo;t be changed, and encryption can&rsquo;t be turned off later.</li>
                   </ul>
