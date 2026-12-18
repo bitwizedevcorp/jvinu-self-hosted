@@ -111,7 +111,7 @@ is set up a second time.
 
 The image is `ghcr.io/bitwizedevcorp/jvinu`, for linux/amd64 and linux/arm64 (Apple
 Silicon, Raspberry Pi, ARM servers). Tags: `1.2.3` exactly, `1.2` and `1` for fixes and
-features, `latest`, and `edge` from the main branch. Pin a version on a server you care about.
+features, and `latest` for the newest release. Pin a version on a server you care about.
 
 **Try it in 30 seconds:**
 
