@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { dataKeyOf, decryptBuffer, deriveKey, encryptBuffer, nameCipher } from "../app/lib/server/crypt";
+import { checkEncryptedBucket, cryptDriver } from "../app/lib/server/drivers/crypt";
+import { memoryDriver } from "./memory-driver";
 
 const PASSPHRASE = "correct horse battery staple";
 
@@ -138,4 +140,38 @@ describe("rclone name encryption", async () => {
     },
     180_000,
   );
+
+  describe("connecting a store that holds only folders", async () => {
+    const material = await deriveKey(PASSPHRASE);
+    const key = dataKeyOf(material);
+    const empty = new Uint8Array(0);
+
+    it("keeps readable names for a store of readable empty folders, whatever is asked", async () => {
+      const raw = memoryDriver();
+      await raw.write("Albums/", empty);
+      await raw.write("Albums/2024/", empty);
+      await expect(checkEncryptedBucket(raw, material, "bucket", "standard")).resolves.toEqual({ encryptedFiles: 0, names: "off" });
+      // Connected that way, the folders are still there.
+      expect((await cryptDriver(raw, key).list("")).folders).toEqual(["Albums/"]);
+    });
+
+    it("keeps encrypted names for a store of encrypted empty folders", async () => {
+      const raw = memoryDriver();
+      await cryptDriver(raw, key, names).write("Albums/", empty);
+      await expect(checkEncryptedBucket(raw, material, "bucket", "off")).resolves.toEqual({ encryptedFiles: 0, names: "standard" });
+      expect((await cryptDriver(raw, key, names).list("")).folders).toEqual(["Albums/"]);
+    });
+
+    it("refuses readable folders beside files with encrypted names: they'd vanish", async () => {
+      const raw = memoryDriver();
+      await cryptDriver(raw, key, names).write("note.txt", new TextEncoder().encode("hi"));
+      await raw.write("Albums/", empty);
+      await expect(checkEncryptedBucket(raw, material, "bucket", "standard")).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("takes what was asked for in a store with nothing in it", async () => {
+      await expect(checkEncryptedBucket(memoryDriver(), material, "bucket", "standard")).resolves.toEqual({ encryptedFiles: 0, names: "standard" });
+      await expect(checkEncryptedBucket(memoryDriver(), material, "bucket", "off")).resolves.toEqual({ encryptedFiles: 0, names: "off" });
+    });
+  });
 });
