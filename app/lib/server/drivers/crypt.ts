@@ -317,7 +317,20 @@ export async function checkEncryptedBucket(
     throw looksEncrypted && !readable.length && !encrypted.length ? wrongPassphrase(other[0].key) : notOurs(other[0].key);
   }
   if (readable.length && encrypted.length) throw notOurs(readable[0].key);
-  const mode: NameMode = readable.length ? "off" : encrypted.length ? "standard" : wanted;
+
+  // Folders count too: a store of empty folders has no files to go by. The top level's
+  // folder names say which naming it uses: readable ones would vanish under encrypted names.
+  const folders = (await inner.list("")).folders;
+  const encryptedFolders = folders.filter((folder) => names.shown(folder) !== null);
+  const readableFolders = folders.filter((folder) => names.shown(folder) === null);
+  if (encrypted.length && readableFolders.length) throw notOurs(readableFolders[0]);
+  const mode = ((): NameMode => {
+    if (readable.length) return "off";
+    if (encrypted.length) return "standard";
+    if (readableFolders.length) return "off";
+    if (encryptedFolders.length) return "standard";
+    return wanted;
+  })();
   const sealed = readable.length ? readable : encrypted;
 
   // One file with data is enough: every file in a store shares the key.

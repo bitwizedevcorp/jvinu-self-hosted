@@ -80,12 +80,29 @@ describe("jvinu Home settings", () => {
     expect(homeWarning()).toBeNull();
   });
 
-  it("without a domain: plain http on localhost, and the app warns", async () => {
+  it("without a domain: no public address (links use the browser's), and the app warns", async () => {
     markHome();
     const { applyHomeDefaults, homeWarning } = await home();
     applyHomeDefaults();
-    expect(process.env.JVINU_PUBLIC_URL).toBe("http://localhost");
+    // A share link opened from http://192.168.1.20 must not point at the recipient's localhost.
+    expect(process.env.JVINU_PUBLIC_URL).toBeUndefined();
     expect(homeWarning()).toMatch(/plain http/);
+  });
+
+  it("points the setup link at Caddy's port 80, not jvinu's own 3001, without a domain", async () => {
+    markHome();
+    process.env.PORT = "3001"; // scripts/start.mjs on a jvinu Home
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      (await home()).applyHomeDefaults();
+      (await import("../app/lib/server/first-run")).announceSetup(true);
+      const printed = log.mock.calls.flat().join("\n");
+      expect(printed).toContain("http://localhost/login?setup=");
+      expect(printed).not.toContain(":3001");
+    } finally {
+      log.mockRestore();
+      delete process.env.PORT;
+    }
   });
 
   it("keeps a public URL that .env sets", async () => {
