@@ -109,7 +109,11 @@ export type StoredConnection = {
    * jvinu encryption (rclone crypt): the key material derived from the user's passphrase.
    * Chosen when connecting and fixed for the connection's life. Never sent to the client.
    */
-  crypt?: { key: Buffer };
+  crypt?: {
+    key: Buffer;
+    /** "standard": names are encrypted too (rclone's filename_encryption). Absent: readable, with ".bin". */
+    names?: "standard";
+  };
   createdBy: string;
   createdAt: string;
 };
@@ -130,6 +134,8 @@ export type PublicConnection = {
   settings: ConnectionSettings;
   /** Files are encrypted by jvinu before they leave this server. */
   encrypted: boolean;
+  /** Their names too: the provider sees neither contents nor names. */
+  encryptedNames: boolean;
   createdAt: string;
 };
 
@@ -154,13 +160,20 @@ export const MAX_CONNECTIONS = 100;
 const PURPOSE = "connection-credentials";
 const CRYPT_PURPOSE = "connection-crypt";
 
-type SealedCrypt = { format: "rclone-crypt"; key: string };
+// `names` was added later: rows sealed before it have readable names, which is what its absence means.
+type SealedCrypt = { format: "rclone-crypt"; key: string; names?: "standard" };
 const sealCrypt = (crypt: StoredConnection["crypt"], id: string) =>
-  crypt ? sealWith(CRYPT_PURPOSE, { format: "rclone-crypt", key: crypt.key.toString("base64url") } satisfies SealedCrypt, id) : null;
+  crypt
+    ? sealWith(
+        CRYPT_PURPOSE,
+        { format: "rclone-crypt", key: crypt.key.toString("base64url"), ...(crypt.names ? { names: crypt.names } : {}) } satisfies SealedCrypt,
+        id,
+      )
+    : null;
 function openCrypt(sealed: string | null, id: string): StoredConnection["crypt"] {
   if (!sealed) return undefined;
-  const { key } = openWith<SealedCrypt>(CRYPT_PURPOSE, sealed, id);
-  return { key: Buffer.from(key, "base64url") };
+  const { key, names } = openWith<SealedCrypt>(CRYPT_PURPOSE, sealed, id);
+  return { key: Buffer.from(key, "base64url"), ...(names === "standard" ? { names } : {}) };
 }
 
 function fromRow(row: Row): StoredConnection | null {
@@ -378,6 +391,7 @@ export function toPublic(connection: StoredConnection): PublicConnection {
     // A public base URL means nothing for ciphertext: ignored on encrypted connections.
     settings: connection.crypt ? withoutPublicBase(connection.settings ?? {}) : (connection.settings ?? {}),
     encrypted: Boolean(connection.crypt),
+    encryptedNames: connection.crypt?.names === "standard",
     createdAt: connection.createdAt,
   };
 }
