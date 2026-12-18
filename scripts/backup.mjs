@@ -19,7 +19,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { fixedPath, pgConnection } from "./pg-connection.mjs";
+import { fixedPath, pgConnection, systemTool } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
 function readSecretFile() {
@@ -55,7 +55,8 @@ const databaseUrl = process.env.JVINU_DATABASE_URL ?? "";
 let database;
 if (/^postgres(ql)?:\/\//.test(databaseUrl)) {
   const { url, env } = pgConnection(databaseUrl);
-  const dump = spawnSync("pg_dump", ["--format=custom", "--no-owner", "--file", path.join(stage, "jvinu.pgdump"), url], { stdio: "inherit", env });
+  const pgDump = systemTool("pg_dump") ?? fail("pg_dump isn't installed in /usr/bin (install the Postgres client tools).");
+  const dump = spawnSync(pgDump, ["--format=custom", "--no-owner", "--file", path.join(stage, "jvinu.pgdump"), url], { stdio: "inherit", env });
   if (dump.status !== 0) fail("pg_dump failed (is it installed, and can it reach the database?).");
   database = "postgres";
 } else {
@@ -77,7 +78,10 @@ writeFileSync(
 );
 
 const tarball = path.join(work, "backup.tar.gz");
-const tar = spawnSync("tar", ["-czf", tarball, "-C", work, "jvinu-backup"], { stdio: "inherit", env: fixedPath() });
+const tar = spawnSync(systemTool("tar") ?? fail("tar isn't installed in /usr/bin or /bin."), ["-czf", tarball, "-C", work, "jvinu-backup"], {
+  stdio: "inherit",
+  env: fixedPath(),
+});
 if (tar.status !== 0) fail("tar failed.");
 
 const salt = randomBytes(16);
