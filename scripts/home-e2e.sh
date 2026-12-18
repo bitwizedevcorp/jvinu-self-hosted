@@ -30,7 +30,8 @@ PROJECT=jvinu-home-e2e
 home() { docker compose -p "$PROJECT" --profile home "$@"; }
 work=$(mktemp -d)
 jar="$work/cookies"
-PASSWORD="correct horse battery staple e2e"
+# The admin password for this run's throwaway server: random each time, never in the code.
+PASSWORD="e2e-$(head -c 24 /dev/urandom | base64 | tr -d '\n/+=')"
 
 pass() { echo "  ok: $*"; }
 die() {
