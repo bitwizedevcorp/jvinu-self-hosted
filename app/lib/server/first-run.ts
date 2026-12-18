@@ -3,6 +3,7 @@ import { createHash, createHmac, hkdfSync, randomInt, timingSafeEqual } from "no
 import { authConfig, passwordMatches as envPasswordMatches } from "./auth";
 import { masterSecret } from "./crypto";
 import { db } from "./db";
+import { homeMode } from "./home";
 import { hashPassword, passwordMatches } from "./passwords";
 import { trimEndOf } from "../trim-end";
 
@@ -189,9 +190,13 @@ export function setupCodeMatches(input: string): boolean {
   return timingSafeEqual(digest(input), digest(expected));
 }
 
-/** Where the setup link points: this server's public address, or localhost. */
+/**
+ * Where the setup link points: this server's public address, or localhost — port 80 on a
+ * jvinu Home, where Caddy listens and jvinu's own port isn't reachable.
+ */
 function setupLink(code: string): string {
-  const base = trimEndOf(process.env.JVINU_PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`, "/");
+  const local = homeMode() ? "http://localhost" : `http://localhost:${process.env.PORT || 3000}`;
+  const base = trimEndOf(process.env.JVINU_PUBLIC_URL || local, "/");
   return `${base}/login?setup=${code}`;
 }
 
