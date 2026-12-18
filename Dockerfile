@@ -34,7 +34,7 @@ COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 # Backups: docker compose exec -e JVINU_BACKUP_PASSPHRASE jvinu node scripts/backup.mjs /data/backup.jvbak
-COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs scripts/pg-connection.mjs ./scripts/
+COPY --chown=node:node scripts/backup.mjs scripts/restore.mjs scripts/pg-connection.mjs scripts/start.mjs ./scripts/
 # Post-quantum TLS: OpenSSL 3.5 and later offer the hybrid X25519MLKEM768 key exchange by
 # default, so the connections to cloud storage can't be recorded now and decrypted later by a
 # quantum computer. Node bundles its own OpenSSL (3.5 in current Node 22 releases); the build
@@ -55,6 +55,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 USER node
 VOLUME ["/data"]
 EXPOSE 3000
+# On a jvinu Home the server listens on 3001 instead (scripts/start.mjs).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-CMD ["node", "server.js"]
+  CMD node -e "const home=process.env.JVINU_HOME_FILE&&require('fs').existsSync(process.env.JVINU_HOME_FILE);fetch('http://127.0.0.1:'+(home?3001:(process.env.PORT||3000))+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+CMD ["node", "scripts/start.mjs"]

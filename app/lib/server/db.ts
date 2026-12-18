@@ -224,6 +224,12 @@ const MIGRATIONS: string[][] = [
   [`alter table storage_orders add column notices text not null default '[]'`],
   // Whether a storage order is billed monthly or yearly.
   [`alter table storage_orders add column billing text not null default 'month'`],
+  // A jvinu Home's bundled storage is two managed connections (Photos and Documents), one
+  // per bucket: unique per kind and bucket now, not per kind.
+  [
+    `drop index if exists connections_managed`,
+    `create unique index if not exists connections_managed_bucket on connections (managed, bucket)`,
+  ],
 ];
 
 export function dataDir(): string {

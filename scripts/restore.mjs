@@ -17,7 +17,7 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkd
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { fixedPath, pgConnection } from "./pg-connection.mjs";
+import { fixedPath, pgConnection, systemTool } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
 const HEADER = MAGIC.length + 16 + 12;
@@ -58,7 +58,8 @@ try {
   fail("the passphrase is wrong, or the file is damaged. Nothing was changed.");
 }
 
-if (spawnSync("tar", ["-xzf", tarball, "-C", work], { stdio: "inherit", env: fixedPath() }).status !== 0) fail("couldn't unpack the backup.");
+const tar = systemTool("tar") ?? fail("tar isn't installed in /usr/bin or /bin.");
+if (spawnSync(tar, ["-xzf", tarball, "-C", work], { stdio: "inherit", env: fixedPath() }).status !== 0) fail("couldn't unpack the backup.");
 const stage = path.join(work, "jvinu-backup");
 const manifest = JSON.parse(readFileSync(path.join(stage, "manifest.json"), "utf8"));
 const dataDir = process.env.JVINU_DATA_DIR || path.join(process.cwd(), ".data");
@@ -73,7 +74,8 @@ if (manifest.database === "sqlite") {
   const url = process.env.JVINU_DATABASE_URL ?? "";
   if (!/^postgres(ql)?:\/\//.test(url)) fail("this backup is of a Postgres database: set JVINU_DATABASE_URL to the one to restore into.");
   const connection = pgConnection(url);
-  const restored = spawnSync("pg_restore", ["--no-owner", ...(force ? ["--clean", "--if-exists"] : []), "--dbname", connection.url, path.join(stage, "jvinu.pgdump")], {
+  const pgRestore = systemTool("pg_restore") ?? fail("pg_restore isn't installed in /usr/bin (install the Postgres client tools).");
+  const restored = spawnSync(pgRestore, ["--no-owner", ...(force ? ["--clean", "--if-exists"] : []), "--dbname", connection.url, path.join(stage, "jvinu.pgdump")], {
     stdio: "inherit",
     env: connection.env,
   });

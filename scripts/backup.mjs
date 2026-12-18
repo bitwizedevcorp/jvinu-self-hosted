@@ -15,13 +15,21 @@
  */
 import { spawnSync } from "node:child_process";
 import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
-import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { fixedPath, pgConnection } from "./pg-connection.mjs";
+import { fixedPath, pgConnection, systemTool } from "./pg-connection.mjs";
 
 const MAGIC = Buffer.from("JVBAK1");
+function readSecretFile() {
+  try {
+    return process.env.JVINU_SECRET_FILE ? readFileSync(process.env.JVINU_SECRET_FILE, "utf8").trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 const fail = (message) => {
   console.error(`backup: ${message}`);
   process.exit(1);
@@ -33,7 +41,9 @@ const withSecret = !args.includes("--without-secret");
 if (!out) fail("say where to write it: node scripts/backup.mjs <file.jvbak>");
 const passphrase = process.env.JVINU_BACKUP_PASSPHRASE ?? "";
 if (passphrase.length < 16) fail("set JVINU_BACKUP_PASSPHRASE to at least 16 characters (it encrypts the backup).");
-if (withSecret && !process.env.JVINU_SECRET) fail("JVINU_SECRET isn't set here; run this where jvinu runs, or pass --without-secret.");
+// On a jvinu Home the master key lives in the data volume (JVINU_SECRET_FILE) unless .env sets it.
+const secret = process.env.JVINU_SECRET || readSecretFile();
+if (withSecret && !secret) fail("JVINU_SECRET isn't set here; run this where jvinu runs, or pass --without-secret.");
 
 const dataDir = process.env.JVINU_DATA_DIR || path.join(process.cwd(), ".data");
 const work = mkdtempSync(path.join(tmpdir(), "jvinu-backup-"));
@@ -45,7 +55,8 @@ const databaseUrl = process.env.JVINU_DATABASE_URL ?? "";
 let database;
 if (/^postgres(ql)?:\/\//.test(databaseUrl)) {
   const { url, env } = pgConnection(databaseUrl);
-  const dump = spawnSync("pg_dump", ["--format=custom", "--no-owner", "--file", path.join(stage, "jvinu.pgdump"), url], { stdio: "inherit", env });
+  const pgDump = systemTool("pg_dump") ?? fail("pg_dump isn't installed in /usr/bin (install the Postgres client tools).");
+  const dump = spawnSync(pgDump, ["--format=custom", "--no-owner", "--file", path.join(stage, "jvinu.pgdump"), url], { stdio: "inherit", env });
   if (dump.status !== 0) fail("pg_dump failed (is it installed, and can it reach the database?).");
   database = "postgres";
 } else {
@@ -62,12 +73,15 @@ if (/^postgres(ql)?:\/\//.test(databaseUrl)) {
 
 writeFileSync(
   path.join(stage, "manifest.json"),
-  JSON.stringify({ format: 1, createdAt: new Date().toISOString(), database, secret: withSecret ? process.env.JVINU_SECRET : null }, null, 2),
+  JSON.stringify({ format: 1, createdAt: new Date().toISOString(), database, secret: withSecret ? secret : null }, null, 2),
   { mode: 0o600 },
 );
 
 const tarball = path.join(work, "backup.tar.gz");
-const tar = spawnSync("tar", ["-czf", tarball, "-C", work, "jvinu-backup"], { stdio: "inherit", env: fixedPath() });
+const tar = spawnSync(systemTool("tar") ?? fail("tar isn't installed in /usr/bin or /bin."), ["-czf", tarball, "-C", work, "jvinu-backup"], {
+  stdio: "inherit",
+  env: fixedPath(),
+});
 if (tar.status !== 0) fail("tar failed.");
 
 const salt = randomBytes(16);

@@ -316,7 +316,8 @@ const TOOL_BUTTON =
 /** The confirm button after a table warning reads "<verb> anyway". */
 const TABLE_VERBS: Record<OperationRequest["op"], string> = { delete: "Delete", move: "Move", copy: "Copy", rename: "Rename", metadata: "Update" };
 
-export function StorageExplorer({ user }: { user: SignedInUser }) {
+/** `notice`: a server-wide warning shown above everything (a jvinu Home with no domain). */
+export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?: string | null }) {
   const [scope, setScope] = useState<Scope>("bucket");
   const [bucketId, setBucketId] = useState("");
   const [path, setPath] = useState<string[]>([]);
@@ -1060,12 +1061,13 @@ export function StorageExplorer({ user }: { user: SignedInUser }) {
   /** Throws with a readable message; the dialog shows it and stays open. */
   async function connectProvider(values: ConnectValues) {
     // The dialog already speaks the server's field names for the chosen cloud.
-    const { readOnly: readOnlyFlag, providerEncryption, encrypt, ...fields } = values;
+    const { readOnly: readOnlyFlag, providerEncryption, encrypt, encryptNames, ...fields } = values;
     const connection = await api.create({
       ...fields,
       readOnly: readOnlyFlag === "true",
       providerEncryption: providerEncryption === "true",
       encrypt: encrypt === "true",
+      encryptNames: encryptNames !== "false",
     });
     setConnections((current) => [...current, connection]);
     setOpenProviders((open) => [...open, connection.id]);
@@ -1321,7 +1323,13 @@ export function StorageExplorer({ user }: { user: SignedInUser }) {
   );
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className="flex h-dvh flex-col overflow-hidden">
+      {notice ? (
+        <p role="alert" className="shrink-0 border-b border-warning/40 bg-warning/10 px-4 py-2 text-center text-[12.5px] text-ink">
+          {notice}
+        </p>
+      ) : null}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
       <ThemeSync />
       <div className="hidden lg:block">{sidebar}</div>
 
@@ -2423,6 +2431,7 @@ export function StorageExplorer({ user }: { user: SignedInUser }) {
             {toast ?? connectionsError}
           </div>
         ) : null}
+      </div>
       </div>
     </div>
   );

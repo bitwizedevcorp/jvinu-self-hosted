@@ -5,17 +5,19 @@
 #
 #   push to test               → all of them; dependency review of everything test adds over dev
 #   push to dev                → all of them; dependency review of everything dev adds over main
-#   pull request to dev / main → all of them, with dependency review of the pull request
+#   pull request to test, dev  → all of them, with dependency review of the pull request
+#   or main                      (a feature's pull request into test included)
 #   started by a promotion     → all of them, with dependency review from `base` to `head`
 #
-# "Promote test to dev" and "Promote dev to main" merge only when every one of them is green.
+# "Promote test to dev" merges only when every one of them is green; "Promote dev to main"
+# releases only when they're green on dev.
 name: Security checks
 
 on:
   push:
     branches: [test, dev]
   pull_request:
-    branches: [dev, main]
+    branches: [test, dev, main]
   workflow_dispatch:
     inputs:
       base:
@@ -102,6 +104,39 @@ jobs:
           languages: javascript-typescript
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  # jvinu Home end to end on both architectures the image ships for: the one-command install,
+  # setup, uploads, a restart, HTTPS, no secret in the logs, and plain `docker compose up`
+  # unchanged (scripts/home-e2e.sh).
+  home:
+    name: jvinu Home (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          tags: jvinu:e2e
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ matrix.arch }}
+      - name: End to end
+        env:
+          JVINU_IMAGE: jvinu
+          JVINU_VERSION: e2e
+        run: |
+          docker compose version
+          bash scripts/home-e2e.sh
 
   image:
     name: Image scan

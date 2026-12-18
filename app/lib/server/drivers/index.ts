@@ -12,7 +12,7 @@ import { AWS_STORAGE_CLASSES, s3Driver } from "./s3";
 import { isS3Compatible, S3_COMPATIBLE } from "../s3-compatible";
 import { StorageUserError, type StorageDriver } from "./types";
 import { atRestEncryption } from "../../connection-settings";
-import { dataKeyOf } from "../crypt";
+import { dataKeyOf, nameCipher } from "../crypt";
 import { forbiddenHost } from "../egress";
 import { macWith } from "../crypto";
 import { trackWrites } from "../connection-changes";
@@ -40,7 +40,9 @@ export function driverFor(connection: DriverTarget): StorageDriver {
   }
   const driver = cloudDriver(connection);
   const scope = connection.id ?? `${connection.credentials.kind}\n${connection.bucket}\n${connection.endpoint ?? ""}`;
-  return atSeam(connection.crypt ? cryptDriver(driver, dataKeyOf(connection.crypt.key)) : driver, { scope, connectionId: connection.id });
+  const crypt = connection.crypt;
+  const encrypted = crypt ? cryptDriver(driver, dataKeyOf(crypt.key), crypt.names === "standard" ? nameCipher(crypt.key) : undefined) : driver;
+  return atSeam(encrypted, { scope, connectionId: connection.id });
 }
 
 /**
