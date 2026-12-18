@@ -77,7 +77,9 @@ storage, add `JVINU_S3_PUBLIC=true` to `.env` and a DNS record for `s3.cloud.exa
 Caddy then serves Garage's S3 API there, with its own certificate. Garage's admin API stays
 private.
 
-**Where your data lives:** in Docker volumes, prefixed with the folder's name (`jvinu_`):
+**Where your data lives:** in Docker volumes, prefixed with the compose project's name. That's
+the folder's name (`jvinu_` for the bundle's `jvinu` folder) unless `COMPOSE_PROJECT_NAME` is
+set; `docker volume ls` lists them.
 
 | Volume | Holds |
 | --- | --- |
@@ -87,25 +89,36 @@ private.
 | `caddy-data`, `caddy-config` | the certificates (Caddy can fetch them again) |
 
 To keep files on a particular disk, set `JVINU_STORAGE_PATH` (and `JVINU_STORAGE_META_PATH`)
-in `.env` to a folder on it before the first start.
+in `.env` to a folder on it before the first start. Those folders then hold the files and
+the index instead of the `garage-data` and `garage-meta` volumes.
 
-**Back up** by stopping the stack and copying the volumes, then starting it again:
+**Back up** by stopping the stack and copying the volumes (or those folders), then starting
+it again. From the folder with `docker-compose.yml`:
 
 ```bash
+set -a; . ./.env; set +a                     # your settings, JVINU_STORAGE_PATH included
+P=${COMPOSE_PROJECT_NAME:-$(basename "$PWD")} # the compose project: the volumes' prefix
 docker compose stop
 docker run --rm -v "$PWD":/backup \
-  -v jvinu_jvinu-data:/v/jvinu-data -v jvinu_garage-data:/v/garage-data \
-  -v jvinu_garage-meta:/v/garage-meta -v jvinu_garage-secrets:/v/garage-secrets \
+  -v "${P}_jvinu-data":/v/jvinu-data -v "${P}_garage-secrets":/v/garage-secrets \
+  -v "${JVINU_STORAGE_PATH:-${P}_garage-data}":/v/garage-data \
+  -v "${JVINU_STORAGE_META_PATH:-${P}_garage-meta}":/v/garage-meta \
   busybox:1.38.0 tar -czf "/backup/jvinu-home-$(date +%F).tar.gz" -C /v .
 docker compose start
 ```
+
+Check that the archive's size matches what you've stored: a wrong project name or path
+gives an archive of empty folders.
 
 The archive holds the master key and everything it unlocks: keep it as safe as the server.
 Then copy it somewhere else, such as another disk, another machine or a cloud. **One disk
 is not a backup:** when it fails, the files and the backup go with it.
 
-**Upgrade:** `docker compose pull && docker compose up -d`. The volumes are kept, and nothing
-is set up a second time.
+**Upgrade:** the bundle pins the version it came with, so first say which one to run: set
+`JVINU_VERSION` in `.env` to the new release (`1.2.0`), or to `1` to follow every 1.x
+release. Then `docker compose pull && docker compose up -d`. The volumes are kept, and
+nothing is set up a second time. When a release's notes say its compose file changed,
+download that release's bundle into the same folder first (your `.env` is kept).
 
 ## Install with Docker
 
@@ -138,7 +151,8 @@ docker compose up -d                       # http://localhost:3000 — the app i
 docker compose --profile storage up -d     # see docs/run-your-own-storage.md
 ```
 
-To upgrade, set `JVINU_VERSION` in `.env` if you pinned one, then
+To upgrade, set `JVINU_VERSION` in `.env` to the new release (the bundle runs the version
+it came with until you do), or to `1` to follow every 1.x release, then
 `docker compose pull && docker compose up -d`. In a clone of this repository, the same
 commands build the image from source instead, and `--profile floci` adds S3/Azure/GCS/OCI
 emulators to try it on.

@@ -54,7 +54,9 @@ export function applyHomeDefaults(): void {
   }
   if (!homeMode()) return;
   const domain = homeDomain();
-  process.env.JVINU_PUBLIC_URL ||= domain ? `https://${domain}` : "http://localhost";
+  // Without a domain there's no one address to give: links use the one the browser is at
+  // (a LAN address, say), as on any server without JVINU_PUBLIC_URL.
+  if (domain) process.env.JVINU_PUBLIC_URL ||= `https://${domain}`;
   // Only Caddy reaches jvinu here, and it replaces whatever X-Forwarded-For a client sent.
   process.env.JVINU_TRUST_PROXY ||= "1";
 }
