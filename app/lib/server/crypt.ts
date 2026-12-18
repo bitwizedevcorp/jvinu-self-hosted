@@ -114,9 +114,15 @@ function xor(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
-/** One raw AES block, either way. */
+/**
+ * One raw AES block, either way: the block function EME is built from. Node has no "raw
+ * AES", so it's ECB over exactly one 16-byte block, which is the block cipher itself. ECB's
+ * weakness (equal blocks give equal ciphertext) needs several blocks in one call, which this
+ * never gets; the names are encrypted by EME, with PKCS#7 padding, as rclone does.
+ */
 function aesBlock(key: Uint8Array, block: Uint8Array, encrypt: boolean): Uint8Array {
-  const cipher = encrypt ? createCipheriv("aes-256-ecb", key, null) : createDecipheriv("aes-256-ecb", key, null);
+  if (block.length !== NAME_BLOCK) throw new Error("aesBlock takes exactly one 16-byte block.");
+  const cipher = encrypt ? createCipheriv("aes-256-ecb", key, null) : createDecipheriv("aes-256-ecb", key, null); // NOSONAR: one 16-byte block, the AES primitive inside EME (rclone's name encryption), not ECB over data
   cipher.setAutoPadding(false);
   return Uint8Array.from(Buffer.concat([cipher.update(block), cipher.final()]));
 }
