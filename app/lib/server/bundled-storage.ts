@@ -1,14 +1,16 @@
 import "server-only";
 import { readFileSync } from "node:fs";
-import { insertConnection, managedRow, nameTaken, newConnectionId, retarget, type S3Credentials } from "./connections";
+import { insertConnection, managedRows, nameTaken, newConnectionId, retarget, type S3Credentials } from "./connections";
 import { driverFor } from "./drivers";
+import { HOME_BUCKETS, homeMode } from "./home";
 import { trimEndOf } from "../trim-end";
 
 /**
- * Bundled storage: the Garage server from `docker compose --profile storage`. jvinu
- * bootstraps it through Garage's admin API (layout, key, bucket) and keeps one
- * server-managed "My storage" connection pointing at it. Every step checks before it
- * creates, so restarts and re-runs change nothing.
+ * Bundled storage: the Garage server from `docker compose --profile storage` (or `home`).
+ * jvinu bootstraps it through Garage's admin API (layout, key, buckets) and keeps one
+ * server-managed connection per bucket: "My storage", or Photos and Documents on a jvinu
+ * Home. One access key, allowed only those buckets. Every step checks before it creates,
+ * so restarts and re-runs change nothing.
  *
  * Enabled when JVINU_STORAGE_ADMIN_URL is set and the admin token can be read — the
  * compose file only makes the token exist when the storage profile has run.
@@ -18,7 +20,8 @@ export type BundledConfig = {
   s3Url: string;
   token: string;
   region: string;
-  bucket: string;
+  /** Each bucket and the connection name it's shown under. */
+  buckets: { name: string; bucket: string }[];
 };
 
 export const STORAGE_NAME = "My storage";
@@ -46,7 +49,7 @@ export function bundledConfig(): BundledConfig | null {
     s3Url: trimEndOf(process.env.JVINU_STORAGE_S3_URL || "http://garage:3900", "/"),
     token,
     region: process.env.JVINU_STORAGE_REGION || "garage",
-    bucket: process.env.JVINU_STORAGE_BUCKET || "my-files",
+    buckets: homeMode() ? HOME_BUCKETS.map((item) => ({ ...item })) : [{ name: STORAGE_NAME, bucket: process.env.JVINU_STORAGE_BUCKET || "my-files" }],
   };
 }
 
@@ -139,44 +142,48 @@ export async function prepareGarage(config: Admin): Promise<S3Credentials> {
   return ensureKey(config);
 }
 
-/** Layout, key and bucket — then the connection. Safe to run any number of times. */
+/** Layout, key and buckets — then a connection for each. Safe to run any number of times. */
 async function bootstrap(config: BundledConfig) {
   const credentials = await prepareGarage(config);
-  await ensureBucket(config, config.bucket, credentials.accessKeyId);
+  const rows = await managedRows("bundled-storage");
+  for (const { name, bucket } of config.buckets) {
+    await ensureBucket(config, bucket, credentials.accessKeyId);
+    const target = { bucket, region: config.region, endpoint: config.s3Url, credentials };
+    // A connection is found by its bucket. With a single bucket configured, the one bundled
+    // connection is it even under another bucket name: JVINU_STORAGE_BUCKET was changed.
+    const row = rows.find((item) => item.bucket === bucket) ?? (config.buckets.length === 1 && rows.length === 1 ? rows[0] : undefined);
+    if (row) {
+      const current = row.connection;
+      // Unreadable (JVINU_SECRET changed) counts as different: re-sealing repairs it.
+      const same =
+        current !== undefined &&
+        current.credentials.kind === "s3" &&
+        current.credentials.accessKeyId === credentials.accessKeyId &&
+        current.credentials.secretAccessKey === credentials.secretAccessKey &&
+        current.endpoint === config.s3Url &&
+        current.bucket === bucket;
+      // The storage volume was reset, settings changed, or the master key did: same
+      // connection, new target, sealed under the current key.
+      if (!same) await retarget(row.id, target);
+      continue;
+    }
 
-  const target = { bucket: config.bucket, region: config.region, endpoint: config.s3Url, credentials };
-  const row = await managedRow("bundled-storage");
-  if (row) {
-    const current = row.connection;
-    // Unreadable (JVINU_SECRET changed) counts as different: re-sealing repairs it.
-    const same =
-      current !== undefined &&
-      current.credentials.kind === "s3" &&
-      current.credentials.accessKeyId === credentials.accessKeyId &&
-      current.credentials.secretAccessKey === credentials.secretAccessKey &&
-      current.endpoint === config.s3Url &&
-      current.bucket === config.bucket;
-    // The storage volume was reset, settings changed, or the master key did: same
-    // connection, new target, sealed under the current key.
-    if (!same) await retarget(row.id, target);
-    return;
+    // Through the normal driver path: nothing is saved until the bucket can be listed.
+    await driverFor({ presetId: "garage", ...target }).verify();
+    let shown = name;
+    for (let n = 2; await nameTaken(shown); n++) shown = `${name} (${n})`;
+    await insertConnection({
+      id: newConnectionId(),
+      presetId: "garage",
+      name: shown,
+      ...target,
+      readOnly: false,
+      managed: "bundled-storage",
+      createdBy: "system",
+      createdAt: new Date().toISOString(),
+    });
+    console.info(`[storage] connected bundled storage as “${shown}” (bucket ${bucket})`);
   }
-
-  // Through the normal driver path: nothing is saved until the bucket can be listed.
-  await driverFor({ presetId: "garage", ...target }).verify();
-  let name = STORAGE_NAME;
-  for (let n = 2; await nameTaken(name); n++) name = `${STORAGE_NAME} (${n})`;
-  await insertConnection({
-    id: newConnectionId(),
-    presetId: "garage",
-    name,
-    ...target,
-    readOnly: false,
-    managed: "bundled-storage",
-    createdBy: "system",
-    createdAt: new Date().toISOString(),
-  });
-  console.info(`[storage] connected bundled storage as “${name}” (bucket ${config.bucket})`);
 }
 
 let running: Promise<boolean> | null = null;

@@ -5,6 +5,7 @@ import { QueryProvider } from "../components/query-provider";
 import { StorageExplorer } from "../components/storage-explorer";
 import { authConfig, currentUser } from "../lib/server/auth";
 import { ADMIN_ID, passwordMode } from "../lib/server/first-run";
+import { homeWarning } from "../lib/server/home";
 import { storeUrl } from "../lib/server/storage-plan";
 import { waitlistUrl } from "../lib/server/waitlist";
 
@@ -25,6 +26,7 @@ export default async function DashboardPage() {
   return (
     <QueryProvider>
       <StorageExplorer
+        notice={homeWarning()}
         user={{ name: user.name, email: user.email, avatar: user.avatar, role: user.role, provider: user.provider, waitlist: waitlistUrl() !== null, storagePlan: storeUrl() !== null, password }}
       />
     </QueryProvider>

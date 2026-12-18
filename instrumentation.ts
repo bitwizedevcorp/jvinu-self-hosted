@@ -1,12 +1,21 @@
 /**
- * At startup: outgoing connections are kept away from cloud metadata addresses (egress.ts),
- * and a server with no way to sign in yet says in its log how to choose a password
- * (first-run.ts). Sold or bought storage is checked hourly (store/schedule.ts). The checks
+ * At startup: the master key and a jvinu Home's settings are read (home.ts), outgoing
+ * connections are kept away from cloud metadata addresses (egress.ts), a server with no way
+ * to sign in yet says in its log how to choose a password (first-run.ts), and a jvinu Home
+ * sets up its storage (home-bootstrap.ts). Sold or bought storage is checked hourly (store/schedule.ts). The checks
  * never hold up or break the start.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NEXT_PHASE === "phase-production-build") return;
   requireCertificateChecks();
+  try {
+    // First: the master key from the data volume and a jvinu Home's settings, before
+    // anything below reads them.
+    const { applyHomeDefaults } = await import("./app/lib/server/home");
+    applyHomeDefaults();
+  } catch (error) {
+    console.error("[home] couldn't read the jvinu Home settings", error);
+  }
   try {
     const { guardLookups } = await import("./app/lib/server/egress");
     guardLookups();
@@ -18,6 +27,12 @@ export async function register() {
     void atStartup().catch((error: unknown) => console.error("[first-run] couldn't check the sign-in setup", error));
   } catch (error) {
     console.error("[first-run] couldn't check the sign-in setup", error);
+  }
+  try {
+    const { bootstrapHome } = await import("./app/lib/server/home-bootstrap");
+    void bootstrapHome().catch((error: unknown) => console.error("[home] couldn't set up the storage", error));
+  } catch (error) {
+    console.error("[home] couldn't set up the storage", error);
   }
   try {
     const { scheduleStorageTasks } = await import("./app/lib/server/store/schedule");

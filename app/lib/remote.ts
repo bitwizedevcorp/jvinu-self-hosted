@@ -30,6 +30,8 @@ export type RemoteConnection = {
   settings: ConnectionSettings;
   /** jvinu encryption: files are encrypted before they leave the server (rclone crypt). */
   encrypted: boolean;
+  /** With jvinu encryption: names are encrypted too. */
+  encryptedNames: boolean;
   createdAt: string;
 };
 

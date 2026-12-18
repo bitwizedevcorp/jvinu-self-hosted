@@ -1,5 +1,5 @@
 import "server-only";
-import { randomBytes, scrypt } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "node:crypto";
 import { xsalsa20poly1305 } from "@noble/ciphers/salsa.js";
 import { StorageUserError } from "./drivers/types";
 
@@ -45,6 +45,149 @@ export function deriveKey(passphrase: string, salt?: string): Promise<Buffer> {
 
 /** The 32-byte content key out of the key material. */
 export const dataKeyOf = (material: Uint8Array) => material.subarray(0, 32);
+
+/* ---- Names: rclone's filename_encryption = standard ------------------------------------
+ *
+ * Each segment of a path ("Photos", "2026", "IMG 0001.jpg") is encrypted on its own, so
+ * folders keep working: PKCS#7 padding to 16 bytes, then AES-256 in EME mode (a wide-block
+ * mode: every output byte depends on every input byte) with the name key and the name
+ * tweak, then base32 with the "extended hex" alphabet, lowercase and unpadded. The same
+ * name always encrypts the same way, which is what lets a folder be found by its name.
+ * Directory names are encrypted too (rclone's directory_name_encryption = true).
+ */
+
+const NAME_BLOCK = 16;
+const BASE32 = "0123456789abcdefghijklmnopqrstuv";
+/** Longest encrypted segment jvinu writes: most services refuse names over 255 characters. */
+export const MAX_ENCRYPTED_SEGMENT = 255;
+
+function base32Encode(data: Uint8Array): string {
+  let out = "";
+  let bits = 0;
+  let value = 0;
+  for (const byte of data) {
+    value = ((value << 8) | byte) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+/** Null for anything that isn't canonical base32hex (case doesn't matter, as in rclone). */
+function base32Decode(text: string): Uint8Array | null {
+  // Lengths that can't come from whole bytes (1, 3 or 6 characters past a multiple of 8).
+  if ([1, 3, 6].includes(text.length % 8)) return null;
+  const out: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const char of text.toLowerCase()) {
+    const digit = BASE32.indexOf(char);
+    if (digit < 0) return null;
+    value = ((value << 5) | digit) & 0xffff;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  // The leftover bits must be zero, or two spellings would decode to the same name.
+  if (value & ((1 << bits) - 1)) return null;
+  return Uint8Array.from(out);
+}
+
+/** Multiplication by x in GF(2^128), little-endian, as EME defines it. */
+function timesTwo(block: Uint8Array): Uint8Array {
+  const out = new Uint8Array(NAME_BLOCK);
+  out[0] = (block[0] << 1) & 0xff;
+  if (block[15] >= 128) out[0] ^= 135;
+  for (let j = 1; j < NAME_BLOCK; j++) out[j] = ((block[j] << 1) & 0xff) | (block[j - 1] >= 128 ? 1 : 0);
+  return out;
+}
+
+function xor(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const out = new Uint8Array(NAME_BLOCK);
+  for (let i = 0; i < NAME_BLOCK; i++) out[i] = a[i] ^ b[i];
+  return out;
+}
+
+/**
+ * One raw AES block, either way: the block function EME is built from. Node has no "raw
+ * AES", so it's ECB over exactly one 16-byte block, which is the block cipher itself. ECB's
+ * weakness (equal blocks give equal ciphertext) needs several blocks in one call, which this
+ * never gets; the names are encrypted by EME, with PKCS#7 padding, as rclone does.
+ */
+function aesBlock(key: Uint8Array, block: Uint8Array, encrypt: boolean): Uint8Array {
+  if (block.length !== NAME_BLOCK) throw new Error("aesBlock takes exactly one 16-byte block.");
+  const cipher = encrypt ? createCipheriv("aes-256-ecb", key, null) : createDecipheriv("aes-256-ecb", key, null); // NOSONAR: one 16-byte block, the AES primitive inside EME (rclone's name encryption), not ECB over data
+  cipher.setAutoPadding(false);
+  return Uint8Array.from(Buffer.concat([cipher.update(block), cipher.final()]));
+}
+
+/** EME (Halevi and Rogaway), as github.com/rfjakob/eme implements it for rclone. */
+function eme(key: Uint8Array, tweak: Uint8Array, input: Uint8Array, encrypt: boolean): Uint8Array {
+  const m = input.length / NAME_BLOCK;
+  if (!Number.isInteger(m) || m < 1 || m > NAME_BLOCK * 8) throw new Error("EME needs 1 to 128 whole blocks.");
+  const block = (data: Uint8Array, j: number) => data.subarray(j * NAME_BLOCK, (j + 1) * NAME_BLOCK);
+  // L_j = 2^(j+1) · AES-enc(K, 0): always the encryption direction, either way.
+  const table: Uint8Array[] = [];
+  let l = aesBlock(key, new Uint8Array(NAME_BLOCK), true);
+  for (let j = 0; j < m; j++) table.push((l = timesTwo(l)));
+
+  const out = new Uint8Array(input.length);
+  for (let j = 0; j < m; j++) out.set(aesBlock(key, xor(block(input, j), table[j]), encrypt), j * NAME_BLOCK);
+  let mp = xor(block(out, 0), tweak);
+  for (let j = 1; j < m; j++) mp = xor(mp, block(out, j));
+  const mc = aesBlock(key, mp, encrypt);
+  let mask = xor(mp, mc);
+  for (let j = 1; j < m; j++) {
+    mask = timesTwo(mask);
+    out.set(xor(block(out, j), mask), j * NAME_BLOCK);
+  }
+  let first = xor(mc, tweak);
+  for (let j = 1; j < m; j++) first = xor(first, block(out, j));
+  out.set(first, 0);
+  for (let j = 0; j < m; j++) out.set(xor(aesBlock(key, block(out, j), encrypt), table[j]), j * NAME_BLOCK);
+  return out;
+}
+
+export type NameCipher = {
+  /** One plaintext segment → its stored form. "" stays "". */
+  encrypt(segment: string): string;
+  /** One stored segment → its plaintext, or null if this key didn't write it. */
+  decrypt(segment: string): string | null;
+};
+
+/** rclone's standard name encryption for this key material (all 80 bytes). */
+export function nameCipher(material: Uint8Array): NameCipher {
+  if (material.length < KEY_MATERIAL) throw new Error("Name encryption needs the full key material.");
+  const key = material.subarray(32, 64);
+  const tweak = material.subarray(64, 80);
+  return {
+    encrypt(segment) {
+      if (!segment) return "";
+      const plain = Buffer.from(segment, "utf8");
+      const pad = NAME_BLOCK - (plain.length % NAME_BLOCK);
+      const padded = Buffer.concat([plain, Buffer.alloc(pad, pad)]);
+      return base32Encode(eme(key, tweak, padded, true));
+    },
+    decrypt(segment) {
+      if (!segment) return "";
+      const raw = base32Decode(segment);
+      if (!raw || raw.length === 0 || raw.length % NAME_BLOCK || raw.length > NAME_BLOCK * 128) return null;
+      const padded = eme(key, tweak, raw, false);
+      const pad = padded[padded.length - 1];
+      if (pad < 1 || pad > NAME_BLOCK || padded.subarray(padded.length - pad).some((byte) => byte !== pad)) return null;
+      const plain = Buffer.from(padded.subarray(0, padded.length - pad));
+      const text = plain.toString("utf8");
+      // Not valid UTF-8, or a "/" inside a name: not something rclone or jvinu wrote.
+      return Buffer.from(text, "utf8").equals(plain) && !text.includes("/") ? text : null;
+    },
+  };
+}
 
 /** The 32-byte content key for a passphrase, as rclone derives it. */
 export async function deriveDataKey(passphrase: string, salt?: string): Promise<Buffer> {

@@ -1,9 +1,55 @@
 /**
  * Running pg_dump, pg_restore and tar safely from the backup and restore scripts.
  */
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
 
-/** Where those tools are installed: Debian's folders, then Homebrew's on a Mac. */
-const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin";
+/**
+ * The PATH the tools themselves run with (pg_dump's wrapper on Debian looks things up):
+ * root's own folders only, never what the caller's environment says.
+ */
+const SYSTEM_PATH = "/usr/bin:/bin";
+
+/** Where the tools may come from: system folders, and Debian's per-version Postgres folders. */
+function toolFolders() {
+  let versions = [];
+  try {
+    versions = readdirSync("/usr/lib/postgresql")
+      .filter((name) => /^\d+$/.test(name))
+      .sort((a, b) => Number(b) - Number(a))
+      .map((version) => `/usr/lib/postgresql/${version}/bin`);
+  } catch {
+    // No Postgres folders on this machine.
+  }
+  return ["/usr/bin", "/bin", ...versions];
+}
+
+/** Owned by root and writable by nobody else: nothing another user could have replaced. */
+function rootOnly(file, kind) {
+  try {
+    const info = statSync(file);
+    return (kind === "dir" ? info.isDirectory() : info.isFile()) && info.uid === 0 && (info.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The full path of a system tool (pg_dump, pg_restore, tar), so it's run by that path and
+ * never found through PATH: only in root-owned folders nobody else can write to, and only a
+ * root-owned file. Null when there's none.
+ *
+ * @param {string} name
+ * @param {string[]} [folders]
+ * @returns {string | null}
+ */
+export function systemTool(name, folders = toolFolders()) {
+  for (const folder of folders) {
+    const file = path.join(folder, name);
+    if (rootOnly(folder, "dir") && rootOnly(file, "file") && statSync(file).mode & 0o111) return file;
+  }
+  return null;
+}
 
 /**
  * `env` with PATH set to the system's own folders, so a tool is found there and never in a

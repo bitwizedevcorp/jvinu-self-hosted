@@ -124,8 +124,23 @@ describe("backup and restore", () => {
   it("find pg_dump, pg_restore and tar only in the system's own folders, whatever PATH says", async () => {
     const { fixedPath, pgConnection } = await import("../scripts/pg-connection.mjs");
     const planted = { PATH: "/tmp/evil:/home/me/bin", HOME: "/home/me" };
-    expect(fixedPath(planted)).toEqual({ PATH: "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", HOME: "/home/me" });
-    expect(pgConnection("postgres://u:pw@db/jvinu", planted).env.PATH).toBe("/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin");
+    expect(fixedPath(planted)).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/me" });
+    expect(pgConnection("postgres://u:pw@db/jvinu", planted).env.PATH).toBe("/usr/bin:/bin");
+  });
+
+  it("run each tool by its full path, from a root-owned folder nobody else can write to", async () => {
+    const { systemTool } = await import("../scripts/pg-connection.mjs");
+    // tar is in /usr/bin or /bin on every system these scripts run on.
+    expect(systemTool("tar")).toMatch(/^\/(usr\/)?bin\/tar$/);
+    expect(systemTool("no-such-tool-anywhere")).toBeNull();
+    // A tool in a folder an ordinary user owns is never used, even when it's the only one.
+    const { chmodSync, mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const folder = mkdtempSync(path.join(tmpdir(), "jvinu-tools-"));
+    writeFileSync(path.join(folder, "pg_dump"), "#!/bin/sh\necho planted\n");
+    chmodSync(path.join(folder, "pg_dump"), 0o755);
+    expect(systemTool("pg_dump", [folder])).toBeNull();
   });
 });
 

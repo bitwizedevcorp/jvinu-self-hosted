@@ -1,0 +1,18 @@
+# JVINU_S3_PUBLIC=true on a jvinu Home: Garage's S3 API at s3.<domain>, for S3 clients
+# outside this server (rclone, backup tools, phones). Needs JVINU_DOMAIN and a DNS record
+# for s3.<domain> too. Every request still needs an access key: create one in Garage, or
+# use jvinu's from the Photos or Documents connection. Garage's admin API stays private.
+s3.{$JVINU_DOMAIN} {
+	reverse_proxy garage:3900 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+	header {
+		?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		?X-Content-Type-Options nosniff
+		-Server
+	}
+}

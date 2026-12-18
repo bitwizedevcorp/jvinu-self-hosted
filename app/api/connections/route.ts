@@ -16,7 +16,7 @@ import {
 } from "@/app/lib/server/connections";
 import { driverFor } from "@/app/lib/server/drivers";
 import { checkEncryptedBucket, MIN_PASSPHRASE } from "@/app/lib/server/drivers/crypt";
-import { dataKeyOf, deriveKey } from "@/app/lib/server/crypt";
+import { deriveKey } from "@/app/lib/server/crypt";
 import { fail, handle, readJson, tooLarge } from "@/app/lib/server/http";
 import { completeSignIn, prepareConnection } from "@/app/lib/server/provider-connect";
 import { PROVIDERS } from "@/app/lib/providers";
@@ -77,10 +77,12 @@ export async function POST(request: Request) {
     if (encrypt) {
       const key = await deriveKey(passphrase, salt || undefined);
       const place = PROVIDERS[kind].place;
-      const { encryptedFiles } = await checkEncryptedBucket(cloud, dataKeyOf(key), place);
+      // Names are encrypted too unless asked not to; a store rclone already filled keeps its own way.
+      const wanted = body.encryptNames === false ? "off" : "standard";
+      const { encryptedFiles, names } = await checkEncryptedBucket(cloud, key, place, wanted);
       if (!encryptedFiles && passphrase.length < MIN_PASSPHRASE)
         return fail(`Use a passphrase of at least ${MIN_PASSPHRASE} characters — a few unrelated words work well.`, 400);
-      crypt = { key };
+      crypt = names === "standard" ? { key, names } : { key };
     }
     const connection: StoredConnection = {
       id: newConnectionId(),
