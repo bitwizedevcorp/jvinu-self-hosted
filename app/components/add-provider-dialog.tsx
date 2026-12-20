@@ -8,8 +8,9 @@ import { atRestEncryption } from "../lib/connection-settings";
 const MIN_PASSPHRASE = 12;
 import { PROVIDER_PRESETS, findPreset, isConnectable, type ConnectableKind } from "../lib/storage";
 import { profileOf } from "../lib/providers";
-import { CheckIcon, ChevronDown, CloseIcon, ExternalIcon, LockIcon, PlusIcon } from "./icons";
-import { WEBSITE_URL } from "../lib/site";
+import { CheckIcon, ChevronDown, CloseIcon, DownloadIcon, ExternalIcon, LockIcon, PlusIcon } from "./icons";
+import { ENCRYPT_EXISTING_URL, WEBSITE_URL } from "../lib/site";
+import { downloadText, recoveryKitFileName, recoveryKitText } from "../lib/recovery-kit";
 import { trimEndOf } from "../lib/trim-end";
 
 /** Field names match what the server's connect route expects for each cloud. */
@@ -558,8 +559,11 @@ export function AddProviderDialog({
   // Safe by default: a new connection only reads until someone turns writes on.
   const [readOnly, setReadOnly] = useState(true);
   const [atRest, setAtRest] = useState(false);
+  // How files are stored: a deliberate choice for every new connection, with protection first.
+  // Not preselected: Protected needs an empty bucket and a passphrase, Plain suits one that holds files.
+  const [protection, setProtection] = useState<"protected" | "plain" | null>(null);
   // jvinu encryption: the passphrase stays in this dialog until it's sent, then is dropped.
-  const [encrypt, setEncrypt] = useState(false);
+  const encrypt = protection === "protected";
   // Names too, unless unticked: the provider then learns neither contents nor names.
   const [encryptNames, setEncryptNames] = useState(true);
   const [passphrase, setPassphrase] = useState({ value: "", again: "", salt: "", fromRclone: false, shown: false, kept: false });
@@ -568,6 +572,30 @@ export function AddProviderDialog({
   const preset = findPreset(presetId) ?? PROVIDER_PRESETS[0];
   const schema = SCHEMAS[presetId];
   const usingEndpoint = Boolean(values.endpoint?.trim());
+  const placeWord = schema.bucketLabel.replace(/ name$/, "").toLowerCase();
+  // The kit holds the passphrase, so it's offered once it has been typed the same way twice.
+  const kitReady =
+    encrypt &&
+    passphrase.value.length >= (passphrase.fromRclone ? 1 : MIN_PASSPHRASE) &&
+    passphrase.again === passphrase.value;
+
+  function downloadRecoveryKit() {
+    if (!kitReady) return;
+    const connectionName = name.trim() || preset.name;
+    downloadText(
+      recoveryKitFileName(connectionName),
+      recoveryKitText({
+        connectionName,
+        provider: preset.name,
+        place: placeWord,
+        bucket: bucket.trim(),
+        names: passphrase.fromRclone ? "rclone" : encryptNames ? "encrypted" : "readable",
+        passphrase: passphrase.value,
+        salt: passphrase.fromRclone ? passphrase.salt : undefined,
+        createdAt: new Date(),
+      }),
+    );
+  }
 
   // Drive the native dialog so we inherit focus trapping and Esc for free.
   useEffect(() => {
@@ -588,7 +616,7 @@ export function AddProviderDialog({
     setServerError(null);
     setReadOnly(true);
     setAtRest(false);
-    setEncrypt(false);
+    setProtection(null);
     setEncryptNames(true);
     setPassphrase({ value: "", again: "", salt: "", fromRclone: false, shown: false, kept: false });
   }
@@ -641,6 +669,7 @@ export function AddProviderDialog({
     }
     if (values.endpoint?.trim() && !/^https?:\/\/[^\s/?#]+/i.test(values.endpoint.trim()))
       next.endpoint = "Use a full URL, like http://localhost:4566.";
+    if (!protection) next.protection = `Choose how jvinu stores files in this ${placeWord}.`;
     if (encrypt) {
       if (!passphrase.value) next.passphrase = "Enter a passphrase.";
       else if (!passphrase.fromRclone && passphrase.value.length < MIN_PASSPHRASE)
@@ -911,22 +940,69 @@ export function AddProviderDialog({
             </p>
           ) : null}
 
-          <div className="rounded-xl border border-line px-3.5 py-3">
-            <label className="flex cursor-pointer items-start gap-3" /* NOSONAR: the label wraps its checkbox and visible text */>
-              <input
-                type="checkbox"
-                checked={encrypt}
-                onChange={(event) => setEncrypt(event.target.checked)}
-                className="mt-0.5 size-4 cursor-pointer accent-[var(--accent-fill)]"
-              />
-              <span>
-                <span className="block text-[13.5px] font-medium text-ink">Encrypt files with a passphrase</span>
-                <span className="block text-[12.5px] text-ink-muted">
-                  jvinu encrypts each file before it leaves this server, so {preset.name} only ever stores ciphertext. The format is
-                  rclone&rsquo;s crypt, so rclone can read the files too.
-                </span>
-              </span>
-            </label>
+          <fieldset
+            className="rounded-xl border border-line px-3.5 py-3"
+            aria-describedby={errors.protection ? `${fieldId}-protection-error` : undefined}
+          >
+            <legend className="px-1 text-[13.5px] font-medium text-ink">How should jvinu store your files?</legend>
+            <div className="mt-1 grid gap-2 sm:grid-cols-2">
+              {(
+                [
+                  {
+                    value: "protected",
+                    title: "Protected",
+                    body: `Encrypted on this server before upload, with your passphrase. ${preset.name} only ever stores ciphertext.`,
+                  },
+                  {
+                    value: "plain",
+                    title: "Plain",
+                    body: `Stored as they are. For a ${placeWord} that already holds files, or for direct and CDN links.`,
+                  },
+                ] as const
+              ).map((option) => (
+                <label
+                  key={option.value}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition ${
+                    protection === option.value ? "border-accent bg-accent-soft" : "border-line hover:border-line-strong"
+                  }`} /* NOSONAR: the label wraps its radio button and visible text */
+                >
+                  <input
+                    type="radio"
+                    name={`${fieldId}-protection`}
+                    value={option.value}
+                    checked={protection === option.value}
+                    onChange={() => setProtection(option.value)}
+                    className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--accent-fill)]"
+                  />
+                  <span>
+                    <span className="flex flex-wrap items-center gap-1.5 text-[13.5px] font-medium text-ink">
+                      {option.value === "protected" ? <LockIcon size={13} className="text-success" /> : null}
+                      {option.title}
+                      {option.value === "protected" ? (
+                        <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-success-ink">
+                          Recommended
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="mt-0.5 block text-[12px] leading-snug text-ink-muted">{option.body}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {errors.protection ? (
+              <p id={`${fieldId}-protection-error`} className="mt-2 text-[12.5px] font-medium text-accent">
+                {errors.protection}
+              </p>
+            ) : null}
+            {protection === "plain" ? (
+              <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
+                Protected needs an empty {placeWord}. To protect files you already have, connect an empty one as Protected and copy
+                them across.{" "}
+                <a href={ENCRYPT_EXISTING_URL} target="_blank" rel="noreferrer" className="font-medium text-accent-strong hover:underline">
+                  How to encrypt existing files
+                </a>
+              </p>
+            ) : null}
 
             {encrypt ? (
               <div className="pop-in mt-3.5 space-y-3.5 border-t border-line pt-3.5">
@@ -1034,6 +1110,22 @@ export function AddProviderDialog({
                     <li>There are no direct links: previews, downloads and shares are all served through jvinu.</li>
                     <li>It&rsquo;s set for good: the passphrase can&rsquo;t be changed, and encryption can&rsquo;t be turned off later.</li>
                   </ul>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <button
+                      type="button"
+                      onClick={downloadRecoveryKit}
+                      disabled={!kitReady}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-[12.5px] font-semibold text-ink transition hover:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <DownloadIcon size={13} />
+                      Download recovery kit
+                    </button>
+                    <span className="text-[11.5px] text-ink-muted">
+                      {kitReady
+                        ? "The passphrase and the rclone steps to read your files without jvinu. Print it, then delete the download."
+                        : "Type the passphrase twice first."}
+                    </span>
+                  </div>
                   <label className="mt-2.5 flex cursor-pointer items-start gap-2.5 font-medium">
                     <input
                       type="checkbox"
@@ -1053,7 +1145,7 @@ export function AddProviderDialog({
                 </div>
               </div>
             ) : null}
-          </div>
+          </fieldset>
 
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-3" /* NOSONAR: the label wraps its checkbox and visible text */>
             <input
