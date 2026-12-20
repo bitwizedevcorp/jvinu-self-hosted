@@ -1,17 +1,18 @@
 # Promote dev to main and release it, by hand: Actions → "Promote dev to main" → Run
 # workflow, choosing which part of the version goes up.
 #
-#   0. when dev is already all in main (merged by hand) but main has commits no tag has
-#      released, it releases main as it is: steps 3 and 4 are skipped
-#   1. looks once at dev's latest checks: anything red or still running → stops, nothing is
-#      merged or released (they were all waited for by "Promote test to dev")
-#   2. works out the next version from the latest v* tag: patch, minor or major
-#   3. opens the pull request dev → main; with "Review with Greptile" ticked, asks Greptile to
-#      review it and stops unless Greptile passes it (off by default: Greptile costs credits)
-#   4. merges it
-#   5. tags main's new commit (v1.2.3); the tag starts "Release", which builds amd64 and
-#      arm64, scans and signs them, publishes 1.2.3, 1.2, 1 and latest to GHCR (and Docker
-#      Hub), and makes the GitHub release with the install bundle
+#   1. works out the next version from the latest v* tag: patch, minor or major
+#   2. opens (or reuses) the pull request dev → main, for dev's latest commit
+#   3. runs every test again on that commit (security.yml, in this run), and waits for
+#      SonarCloud and the CLA check on the pull request; with "Review with Greptile" ticked,
+#      asks Greptile to review it too (off by default: Greptile costs credits)
+#   4. everything green → merges into main, tags main's new commit (v1.2.3), and the tag
+#      starts "Release": amd64 and arm64 images built, scanned, signed and published as
+#      1.2.3, 1.2, 1 and latest, and the GitHub release with the install bundle.
+#      Anything red → nothing is merged, tagged or published.
+#
+# When dev is already all in main (merged by hand) but main has commits no tag has
+# released, it tests dev and releases main as it is, without a pull request.
 #
 # Needs the repository secret PROMOTE_TOKEN (see promote-to-dev.yml): the pull request, the
 # merge and the tag are made as that person, so they start workflows as a person's would.
@@ -38,29 +39,28 @@ permissions:
   contents: read
   checks: read
   statuses: read
-  # To start "Release" if the new tag didn't.
-  actions: write
 
 jobs:
-  release:
-    name: Promote dev to main
+  # What to release and as which version; opens the pull request when dev is to be merged.
+  #   sha      dev's commit: what's tested
+  #   main     main's commit now: where dependency review starts, and what's tagged when
+  #            nothing is merged
+  #   merge    "true" when dev has to be merged first
+  prepare:
+    name: Prepare the release
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.what.outputs.sha }}
+      main: ${{ steps.what.outputs.main }}
+      merge: ${{ steps.what.outputs.merge }}
+      version: ${{ steps.version.outputs.version }}
+      url: ${{ steps.pr.outputs.url }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/scripts
-
-      # What to release: dev, merged into main first; or, when dev is already all in main
-      # (merged by hand), main as it is, if it has commits no tag has released yet.
-      #   sha    the commit whose checks are looked at: dev's either way (checks run there)
-      #   merge  "true" when dev has to be merged first
-      #   main   main's commit to tag, when nothing is merged
       - name: Anything to release
-        id: dev
+        id: what
         env:
           PROMOTE: ${{ secrets.PROMOTE_TOKEN }}
           GREPTILE: ${{ inputs.greptile }}
@@ -70,8 +70,9 @@ jobs:
             exit 1
           fi
           dev=$(gh api "repos/$REPO/commits/dev" --jq .sha)
+          main=$(gh api "repos/$REPO/commits/main" --jq .sha)
           if [ "$(gh api "repos/$REPO/compare/main...dev" --jq .ahead_by)" != 0 ]; then
-            { echo "sha=$dev"; echo "merge=true"; } >> "$GITHUB_OUTPUT"
+            { echo "sha=$dev"; echo "main=$main"; echo "merge=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -80,48 +81,25 @@ jobs:
           unreleased=$([ -n "$latest" ] && gh api "repos/$REPO/compare/$latest...main" --jq .ahead_by || echo 1)
           if [ "$unreleased" = 0 ]; then
             echo "dev is all in main, and main has nothing ${latest:-any tag} doesn't: nothing to release." >> "$GITHUB_STEP_SUMMARY"
-            echo "sha=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # main must hold exactly dev's code (only merge commits on top), so dev's checks
-          # speak for it. A change made on main directly wasn't checked: it isn't released.
+          # main must hold exactly dev's code (only merge commits on top), so testing dev
+          # tests it. A change made on main directly isn't released.
           changed=$(gh api "repos/$REPO/compare/dev...main" --jq '.files | length')
           if [ "$changed" != 0 ]; then
-            echo "::error::main has $changed changed file(s) that aren't in dev, so they were never checked. Bring them through test and dev."
+            echo "::error::main has $changed changed file(s) that aren't in dev, so they were never tested. Bring them through test and dev."
             exit 1
           fi
           if [ "$GREPTILE" = true ]; then
             echo "::error::dev is already in main, so there's no pull request for Greptile to review. Run again without \"Review with Greptile\", or bring a change through dev."
             exit 1
           fi
-          echo "dev is already in main; main has $unreleased commit(s) since ${latest:-the start}: releasing main as it is." >> "$GITHUB_STEP_SUMMARY"
-          { echo "sha=$dev"; echo "merge="; echo "main=$(gh api "repos/$REPO/commits/main" --jq .sha)"; } >> "$GITHUB_OUTPUT"
-
-      # Once, without waiting: everything was waited for on the way into dev. This catches a
-      # commit that reached dev some other way, or checks still running after a promotion.
-      - name: dev is green
-        if: steps.dev.outputs.sha != ''
-        env:
-          TIMEOUT_MINUTES: "0"
-          SELF: Promote dev to main
-          # Asked for below, only when wanted.
-          IGNORE: |
-            Greptile Review
-            Greptile Security
-          REQUIRED: |
-            SonarCloud Code Analysis
-            CodeQL
-            Types, lint and tests
-            npm audit
-            Dependency review
-            Image scan
-            jvinu Home (amd64)
-            jvinu Home (arm64)
-        run: bash .github/scripts/wait-for-checks.sh "${{ steps.dev.outputs.sha }}"
+          echo "dev is already in main; main has $unreleased commit(s) since ${latest:-the start}: testing dev, then releasing main as it is." >> "$GITHUB_STEP_SUMMARY"
+          { echo "sha=$dev"; echo "main=$main"; echo "merge="; } >> "$GITHUB_OUTPUT"
 
       - name: Next version
         id: version
-        if: steps.dev.outputs.sha != ''
+        if: steps.what.outputs.sha != ''
         env:
           BUMP: ${{ inputs.bump }}
         run: |
@@ -144,60 +122,117 @@ jobs:
 
       - name: Open dev → main
         id: pr
-        if: steps.dev.outputs.merge == 'true'
+        if: steps.what.outputs.merge == 'true'
         env:
           GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
-          SHA: ${{ steps.dev.outputs.sha }}
+          SHA: ${{ steps.what.outputs.sha }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           url=$(gh pr list --repo "$REPO" --base main --head dev --state open --json url --jq '.[0].url // empty')
           if [ -z "$url" ]; then
             commits=$(gh api "repos/$REPO/compare/main...dev" --jq '.commits[] | "- " + .sha[0:7] + " " + (.commit.message | split("\n")[0])')
-            body=$(printf 'Releases `dev` at %s as **v%s**.\n\n%s\n\nMerged by **Promote dev to main**, which then tags it and publishes the images.\n' "$SHA" "$VERSION" "$commits")
+            body=$(printf 'Releases `dev` at %s as **v%s**.\n\n%s\n\nMerged by **Promote dev to main** once every test passes again, then tagged and published.\n' "$SHA" "$VERSION" "$commits")
             url=$(gh pr create --repo "$REPO" --base main --head dev --title "Release v$VERSION" --body "$body")
           fi
           echo "Pull request: $url" >> "$GITHUB_STEP_SUMMARY"
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
-      # Only when ticked: Greptile reviews when it's asked to on the pull request, and must
-      # pass dev's commit. Nothing is merged or released otherwise.
-      - name: Review with Greptile
-        if: steps.dev.outputs.merge == 'true' && inputs.greptile
+  tests:
+    name: Tests on dev
+    needs: prepare
+    if: needs.prepare.outputs.sha != ''
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: ./.github/workflows/security.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      branch: dev
+      base: ${{ needs.prepare.outputs.main }}
+      head: ${{ needs.prepare.outputs.sha }}
+
+  apps:
+    name: SonarCloud, the CLA and Greptile
+    needs: prepare
+    if: needs.prepare.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      ONLY_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      # On the release pull request: SonarCloud and the CLA report there by themselves.
+      - name: SonarCloud and the CLA
+        if: needs.prepare.outputs.merge == 'true'
         env:
-          URL: ${{ steps.pr.outputs.url }}
-          SHA: ${{ steps.dev.outputs.sha }}
+          TIMEOUT_MINUTES: "30"
+          REQUIRED: |
+            SonarCloud Code Analysis
+            cla
+        run: bash .github/scripts/wait-for-checks.sh "$SHA"
+
+      # Releasing main as it is: no pull request, so SonarCloud's last word on dev's commit.
+      - name: SonarCloud
+        if: needs.prepare.outputs.merge != 'true'
+        env:
+          TIMEOUT_MINUTES: "5"
+          REQUIRED: |
+            SonarCloud Code Analysis
+        run: bash .github/scripts/wait-for-checks.sh "$SHA"
+
+      # Only when ticked: Greptile reviews when it's asked to on the pull request.
+      - name: Greptile
+        if: needs.prepare.outputs.merge == 'true' && inputs.greptile
+        env:
+          URL: ${{ needs.prepare.outputs.url }}
           PROMOTE: ${{ secrets.PROMOTE_TOKEN }}
           TIMEOUT_MINUTES: "30"
-          SELF: Promote dev to main
           REQUIRED: |
             Greptile Review
         run: |
           GH_TOKEN="$PROMOTE" gh pr comment "$URL" --repo "$REPO" --body "@greptileai review"
           bash .github/scripts/wait-for-checks.sh "$SHA"
 
-      # --match-head-commit: if dev moved since it was checked, GitHub refuses the merge.
+  release:
+    name: Merge, tag and publish
+    needs: [prepare, tests, apps]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # To start "Release" if the new tag didn't.
+      actions: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PROMOTE: ${{ secrets.PROMOTE_TOKEN }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # --match-head-commit: if dev moved while it was being tested, the newer commit wasn't
+      # tested, and GitHub refuses the merge.
       - name: Merge dev into main
         id: merge
-        if: steps.dev.outputs.merge == 'true'
+        if: needs.prepare.outputs.merge == 'true'
         env:
-          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
-          URL: ${{ steps.pr.outputs.url }}
-          SHA: ${{ steps.dev.outputs.sha }}
+          URL: ${{ needs.prepare.outputs.url }}
         run: |
-          gh pr merge "$URL" --repo "$REPO" --merge --match-head-commit "$SHA"
+          GH_TOKEN="$PROMOTE" gh pr merge "$URL" --repo "$REPO" --merge --match-head-commit "$SHA"
           main=$(gh pr view "$URL" --repo "$REPO" --json mergeCommit --jq .mergeCommit.oid)
           [ -n "$main" ] || { echo "::error::The merge commit isn't known yet."; exit 1; }
-          echo "Merged dev at \`${SHA:0:7}\` into main." >> "$GITHUB_STEP_SUMMARY"
+          echo "Every test passed on dev at \`${SHA:0:7}\`: merged into main." >> "$GITHUB_STEP_SUMMARY"
           echo "main=$main" >> "$GITHUB_OUTPUT"
 
       # Made as a person (PROMOTE_TOKEN), so the tag starts "Release" by itself; if it
       # didn't within a minute, "Release" is started on the tag here instead.
       - name: Tag and publish
-        if: steps.dev.outputs.sha != ''
         env:
-          PROMOTE: ${{ secrets.PROMOTE_TOKEN }}
-          MAIN: ${{ steps.merge.outputs.main || steps.dev.outputs.main }}
-          VERSION: ${{ steps.version.outputs.version }}
+          MAIN: ${{ steps.merge.outputs.main || needs.prepare.outputs.main }}
         run: |
           tag="v$VERSION"
           GH_TOKEN="$PROMOTE" gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$MAIN" > /dev/null

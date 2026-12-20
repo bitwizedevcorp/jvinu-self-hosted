@@ -1,23 +1,35 @@
-# Every check a change passes on its way to main, each as its own row on the commit and the
-# pull request: the code (types, lint, tests), its dependencies (npm audit and dependency
-# review), CodeQL, and the Docker image (built and scanned with Trivy).
-# SonarCloud, Greptile and the CLA check run beside these as GitHub apps and workflows.
+# Every check a change passes on its way to main: the code (types, lint, tests), its
+# dependencies (npm audit and dependency review), CodeQL, jvinu Home end to end on amd64 and
+# arm64, and the Docker image (built and scanned with Trivy). SonarCloud, Greptile and the
+# CLA check are GitHub apps and run on their own, on pull requests.
 #
-#   push to test               → all of them; dependency review of everything test adds over dev
-#   push to dev                → all of them; dependency review of everything dev adds over main
-#   pull request to test, dev  → all of them, with dependency review of the pull request
-#   or main                      (a feature's pull request into test included)
-#   started by a promotion     → all of them, with dependency review from `base` to `head`
+# It never runs by itself: the promotions start it, on the commit they're about to promote,
+# and merge only when every job passed.
 #
-# "Promote test to dev" merges only when every one of them is green; "Promote dev to main"
-# releases only when they're green on dev.
+#   "Promote test to dev"  → on test's latest commit, dependency review from dev
+#   "Promote dev to main"  → on dev's latest commit, again, dependency review from main
+#   Actions → "Security checks" → Run workflow → on any branch, by hand
 name: Security checks
 
 on:
-  push:
-    branches: [test, dev]
-  pull_request:
-    branches: [test, dev, main]
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to check
+        type: string
+        required: true
+      branch:
+        description: The branch it's on (CodeQL files its results under it)
+        type: string
+        required: true
+      base:
+        description: Commit to review dependency changes from
+        type: string
+        default: ""
+      head:
+        description: Commit to review dependency changes to
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       base:
@@ -29,10 +41,6 @@ on:
         required: false
         default: ""
 
-concurrency:
-  group: security-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -42,6 +50,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -61,6 +71,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -72,23 +84,15 @@ jobs:
   # covers runtime dependencies only): a high or critical advisory fails.
   dependency-review:
     name: Dependency review
-    if: >-
-      github.event_name != 'workflow_dispatch' || (inputs.base != '' && inputs.head != '')
+    if: inputs.base != '' && inputs.head != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
-          # Empty on a pull request (the action takes its two ends). A push to test is
-          # reviewed against dev, a push to dev against main: what the next promotion carries.
-          base-ref: >-
-            ${{ github.event_name == 'workflow_dispatch' && inputs.base
-            || github.event_name == 'push' && (github.ref_name == 'test' && 'dev' || 'main')
-            || '' }}
-          head-ref: >-
-            ${{ github.event_name == 'workflow_dispatch' && inputs.head
-            || github.event_name == 'push' && github.sha
-            || '' }}
+          # What the promotion carries: from the branch it goes into, to the commit it promotes.
+          base-ref: ${{ inputs.base }}
+          head-ref: ${{ inputs.head }}
 
   codeql:
     name: CodeQL
@@ -99,11 +103,17 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: javascript-typescript
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          # Filed under the branch that was checked, not the one the promotion ran from.
+          ref: refs/heads/${{ inputs.branch || github.ref_name }}
+          sha: ${{ inputs.ref || github.sha }}
 
   # jvinu Home end to end on both architectures the image ships for: the one-command install,
   # setup, uploads, a restart, HTTPS, no secret in the logs, and plain `docker compose up`
@@ -121,6 +131,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -149,6 +161,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # The image the release would publish, built here and kept on this runner only.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
