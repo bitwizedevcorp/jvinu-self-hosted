@@ -134,6 +134,12 @@ jobs:
         env:
           JVINU_IMAGE: jvinu
           JVINU_VERSION: e2e
+          # High ports: a runner may already have something on 80 or 443 (it happened on arm64).
+          JVINU_HTTP_PORT: "18080"
+          JVINU_HTTPS_PORT: "18443"
+          E2E_HTTP_PORT: "18080"
+          E2E_HTTPS_PORT: "18443"
+          JVINU_PORT: "13000"
         run: |
           docker compose version
           bash scripts/home-e2e.sh
