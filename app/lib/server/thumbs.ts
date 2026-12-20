@@ -91,19 +91,30 @@ async function evict(entries: Map<string, Entry>) {
   }
 }
 
-/** Renders at most a couple at a time: thumbnails are CPU work. */
-let rendering = 0;
-const waiting: (() => void)[] = [];
-async function slot<T>(work: () => Promise<T>): Promise<T> {
-  if (rendering >= 2) await new Promise<void>((resolve) => waiting.push(resolve));
-  rendering += 1;
-  try {
-    return await work();
-  } finally {
-    rendering -= 1;
-    waiting.shift()?.();
-  }
+/** At most `size` of `work` at a time; the rest wait their turn, in order. */
+function limiter(size: number) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async function <T>(work: () => Promise<T>): Promise<T> {
+    if (running >= size) await new Promise<void>((resolve) => waiting.push(resolve));
+    running += 1;
+    try {
+      return await work();
+    } finally {
+      running -= 1;
+      waiting.shift()?.();
+    }
+  };
 }
+
+/**
+ * Originals held in memory at once: each may be up to MAX_SOURCE_BYTES, so a folder of big
+ * photos, or many requests, can't fill the server's memory with downloads.
+ */
+export const MAX_PARALLEL_READS = 4;
+const reading = limiter(MAX_PARALLEL_READS);
+/** Renders at most a couple at a time: thumbnails are CPU work, and decoding takes memory. */
+const rendering = limiter(2);
 
 async function render(source: Buffer): Promise<Buffer | null> {
   const sharp = (await import("sharp")).default;
@@ -165,8 +176,12 @@ export async function thumbnailFor(driver: StorageDriver, connectionId: string, 
   let pending = inFlight.get(name);
   if (!pending) {
     pending = (async () => {
-      const source = await readAll(driver, key, MAX_SOURCE_BYTES);
-      const thumb = source ? await slot(() => render(source)) : null;
+      // The download and the render both happen inside a reading turn: the original is
+      // let go before another one is fetched.
+      const thumb = await reading(async () => {
+        const source = await readAll(driver, key, MAX_SOURCE_BYTES);
+        return source ? rendering(() => render(source)) : null;
+      });
       // Remember failures as an empty marker: the original isn't fetched again for nothing.
       const stored = thumb && cipher ? Buffer.from(cipher.seal(thumb)) : thumb;
       await put(stored ? `${name}.webp` : `${name}.none`, stored ?? Buffer.alloc(0));
