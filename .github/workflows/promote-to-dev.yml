@@ -1,16 +1,18 @@
 # Promote test to dev, by hand: Actions → "Promote test to dev" → Run workflow.
 #
-#   1. opens (or reuses) the pull request test → dev
-#   2. waits for every check on test's latest commit: CodeQL, SonarCloud and the security
-#      checks (security.yml runs on every push to test). Greptile isn't part of it, whatever
-#      it reports: it's asked for only when releasing ("Promote dev to main").
-#   3. all green → merges the pull request; anything red → stops, nothing is merged
-#   4. the merge is a push to dev, so the security checks run there for "Promote dev to main"
+#   1. opens (or reuses) the pull request test → dev, for test's latest commit
+#   2. starts every test on that commit (security.yml, in this run): types, lint, unit
+#      tests, npm audit, dependency review, CodeQL, jvinu Home end to end on amd64 and arm64,
+#      the image scan
+#   3. waits for what runs on the pull request by itself: SonarCloud and the CLA check
+#   4. everything green → merges the pull request into dev; anything red → nothing is merged
+#
+# Greptile isn't part of it: it's asked for only when releasing ("Promote dev to main").
 #
 # Needs the repository secret PROMOTE_TOKEN: a fine-grained personal access token for this
 # repository with Contents, Pull requests and Workflows set to read and write. The pull
 # request is opened and merged as that person, not as the github-actions bot: pull requests
-# a bot opens start no checks of their own, and a bot's merge would start no workflows on dev.
+# a bot opens start no checks of their own (SonarCloud, the CLA).
 # Whoever holds this token can merge into main and edit workflows: give it a short expiry,
 # rotate it, and revoke it at once if it may have leaked.
 name: Promote test to dev
@@ -28,22 +30,19 @@ permissions:
   statuses: read
 
 jobs:
-  promote:
-    name: Promote test to dev
+  open:
+    name: Open test → dev
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    outputs:
+      sha: ${{ steps.pr.outputs.sha }}
+      dev: ${{ steps.pr.outputs.dev }}
+      url: ${{ steps.pr.outputs.url }}
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
       REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/scripts
-
-      - name: Open or reuse test → dev
+      - name: Open or reuse the pull request
         id: pr
-        env:
-          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::Add the repository secret PROMOTE_TOKEN (see the top of promote-to-dev.yml)."
@@ -52,7 +51,6 @@ jobs:
           ahead=$(gh api "repos/$REPO/compare/dev...test" --jq .ahead_by)
           if [ "$ahead" = 0 ]; then
             echo "test has nothing that dev doesn't: nothing to promote." >> "$GITHUB_STEP_SUMMARY"
-            echo "url=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           url=$(gh pr list --repo "$REPO" --base dev --head test --state open --json url --jq '.[0].url // empty')
@@ -61,35 +59,66 @@ jobs:
             body=$(printf 'Promotes %s commit(s) from `test` to `dev`.\n\n%s\n\nMerged by **Promote test to dev** once every check is green.\n' "$ahead" "$commits")
             url=$(gh pr create --repo "$REPO" --base dev --head test --title "Promote test to dev" --body "$body")
           fi
-          echo "Pull request: $url" >> "$GITHUB_STEP_SUMMARY"
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "sha=$(gh pr view "$url" --repo "$REPO" --json headRefOid --jq .headRefOid)" >> "$GITHUB_OUTPUT"
+          sha=$(gh pr view "$url" --repo "$REPO" --json headRefOid --jq .headRefOid)
+          echo "Pull request: $url (test at \`${sha:0:7}\`)" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "url=$url"
+            echo "sha=$sha"
+            echo "dev=$(gh api "repos/$REPO/commits/dev" --jq .sha)"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Wait for every check on test
-        if: steps.pr.outputs.url != ''
+  tests:
+    name: Tests on test
+    needs: open
+    if: needs.open.outputs.sha != ''
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: ./.github/workflows/security.yml
+    with:
+      ref: ${{ needs.open.outputs.sha }}
+      branch: test
+      base: ${{ needs.open.outputs.dev }}
+      head: ${{ needs.open.outputs.sha }}
+
+  apps:
+    name: SonarCloud and the CLA
+    needs: open
+    if: needs.open.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+      - name: Wait for them on test's commit
         env:
-          SELF: Promote test to dev
+          TIMEOUT_MINUTES: "30"
+          # The tests run in this workflow; only the apps' results are read from the commit.
+          ONLY_REQUIRED: "1"
           IGNORE: |
             Greptile Review
             Greptile Security
           REQUIRED: |
-            CodeQL
             SonarCloud Code Analysis
-            Types, lint and tests
-            npm audit
-            Dependency review
-            Image scan
             cla
-        run: bash .github/scripts/wait-for-checks.sh "${{ steps.pr.outputs.sha }}"
+        run: bash .github/scripts/wait-for-checks.sh "${{ needs.open.outputs.sha }}"
 
-      # --match-head-commit: if test moved while the checks ran, the newer commit wasn't
-      # checked, and GitHub refuses the merge.
-      - name: Merge into dev
-        if: steps.pr.outputs.url != ''
-        env:
-          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
-          URL: ${{ steps.pr.outputs.url }}
-          SHA: ${{ steps.pr.outputs.sha }}
-        run: |
+  # --match-head-commit: if test moved while it was being tested, the newer commit wasn't
+  # tested, and GitHub refuses the merge.
+  merge:
+    name: Merge into dev
+    needs: [open, tests, apps]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
+      REPO: ${{ github.repository }}
+      URL: ${{ needs.open.outputs.url }}
+      SHA: ${{ needs.open.outputs.sha }}
+    steps:
+      - run: |
           gh pr merge "$URL" --repo "$REPO" --merge --match-head-commit "$SHA"
-          echo "Merged test at \`${SHA:0:7}\` into dev. The security checks now run on dev; then run **Promote dev to main**." >> "$GITHUB_STEP_SUMMARY"
+          echo "Every test passed on test at \`${SHA:0:7}\`: merged into dev. Next: **Promote dev to main**." >> "$GITHUB_STEP_SUMMARY"
