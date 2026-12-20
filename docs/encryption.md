@@ -24,7 +24,8 @@ This protects the provider's disks. It does not keep your files from the provide
 
 ## jvinu encryption
 
-Turn it on when you connect: tick **Encrypt files with a passphrase**. jvinu then encrypts
+Choose it when you connect: under **How should jvinu store your files?**, pick **Protected**
+(the other choice, **Plain**, stores files as they are). jvinu then encrypts
 every file on this server before uploading it, and decrypts it on the way back. Unless you
 untick **Encrypt file and folder names too**, it encrypts their names as well. The bucket
 only ever holds ciphertext. Everything else works as before: browsing, previews, video
@@ -55,6 +56,34 @@ rclone.
   off on that connection. rclone has the same rule, because the key comes from the
   passphrase. To move to a new passphrase, connect a new empty bucket and copy the files
   across.
+
+### Recovery kit
+
+Once you've typed the passphrase twice, **Download recovery kit** saves a text file with the
+passphrase, the connection's details and the rclone commands that read your files without
+jvinu. Your browser builds the file itself: the passphrase isn't sent anywhere new. Print it,
+keep it somewhere safe and offline, then delete the download. Anyone with the kit and access
+to the bucket can read your files.
+
+### Test your passphrase
+
+A connection's **Settings** (the gear icon) → **jvinu encryption** → **Test your passphrase**
+checks a passphrase against the connection's key, while this server can still read the
+files. Nothing is saved. A match offers the recovery kit again. Wrong tries back off per
+connection, as wrong share-link passwords do: after five, each one doubles the wait, up to
+15 minutes.
+
+### Encrypting files you already have
+
+Protected needs an empty bucket, because an encrypted connection only shows the files it
+can decrypt. To protect files you already have:
+
+1. Connect a **new, empty** bucket (or folder) as **Protected**, and download its recovery kit.
+2. In the connection that holds the files, select them, or whole folders, and **copy** them
+   to the new connection. jvinu encrypts each file on the way.
+3. Use **Compare** on the two to check that every file arrived.
+4. Only then delete the originals, or the old bucket, if you no longer want an unencrypted
+   copy at the provider.
 
 ### What stays visible
 

@@ -298,7 +298,7 @@ export async function checkEncryptedBucket(
   const names = encryptedNames(nameCipher(material));
   const notOurs = (name: string) =>
     new StorageUserError(
-      `This ${place} already holds files that aren't encrypted, such as “${name}”. An encrypted connection shows only the files it can decrypt, so they'd drop out of sight. Choose an empty ${place}, or one that only rclone crypt writes to.`,
+      `This ${place} already holds files that aren't encrypted, such as “${name}”. An encrypted connection shows only the files it can decrypt, so they'd drop out of sight. Choose an empty ${place} (or one that only rclone crypt writes to), or choose Plain to browse these files as they are.`,
       409,
     );
   const wrongPassphrase = (name: string) =>
