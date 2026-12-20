@@ -7,3 +7,7 @@ export const SITE_DESCRIPTION =
 
 /** jvinu's website (a separate project): the landing page and the storage guide. */
 export const WEBSITE_URL = "https://jvinu.com";
+
+/** The encryption guide, and its section on encrypting files a bucket already holds. */
+export const ENCRYPTION_DOCS_URL = "https://github.com/bitwizedevcorp/jvinu-self-hosted/blob/main/docs/encryption.md";
+export const ENCRYPT_EXISTING_URL = `${ENCRYPTION_DOCS_URL}#encrypting-files-you-already-have`;
