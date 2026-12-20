@@ -3,8 +3,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { atRestEncryption } from "../lib/connection-settings";
 import { api, type RemoteConnection } from "../lib/remote";
+import { downloadText, recoveryKitFileName, recoveryKitText } from "../lib/recovery-kit";
+import { ENCRYPT_EXISTING_URL } from "../lib/site";
 import { findPreset } from "../lib/storage";
-import { CloseIcon, KeyIcon, LinkIcon, LockIcon, SettingsIcon, ShareIcon } from "./icons";
+import { CheckIcon, CloseIcon, DownloadIcon, KeyIcon, LinkIcon, LockIcon, SettingsIcon, ShareIcon } from "./icons";
 import { PROVIDERS } from "../lib/providers";
 
 /**
@@ -123,8 +125,20 @@ export function ConnectionSettingsDialog({
                 ? `On. Files are encrypted here with your passphrase (rclone crypt) before ${providerName} stores them; ${
                     connection.encryptedNames ? "their names are encrypted too" : "their names stay readable"
                   }. It was set when this connection was made and can't be changed.`
-                : "Off. It can only be chosen when connecting: to encrypt with a passphrase, connect an empty bucket with “Encrypt files with a passphrase” ticked."}
+                : `Off. It can only be chosen when connecting: connect an empty ${place} and choose “Protected”.`}
             </p>
+            {connection.encrypted ? (
+              <PassphraseCheck connection={connection} providerName={providerName} place={place} />
+            ) : (
+              <a
+                href={ENCRYPT_EXISTING_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-[12.5px] font-medium text-accent-strong hover:underline"
+              >
+                How to encrypt the files this {place} already holds
+              </a>
+            )}
           </section>
 
           <section className="rounded-2xl border border-line bg-surface p-4">
@@ -247,5 +261,136 @@ export function ConnectionSettingsDialog({
         </div>
       </div>
     </dialog>
+  );
+}
+
+/**
+ * "Do I still have the right passphrase?" — checked against this connection's key on the
+ * server, while jvinu can still read the files. A match offers the recovery kit, since the
+ * passphrase is at hand; nothing is stored or changed either way.
+ */
+function PassphraseCheck({ connection, providerName, place }: { connection: RemoteConnection; providerName: string; place: string }) {
+  const fieldId = useId();
+  const [passphrase, setPassphrase] = useState("");
+  const [salt, setSalt] = useState("");
+  const [withSalt, setWithSalt] = useState(false);
+  const [shown, setShown] = useState(false);
+  const [state, setState] = useState<{ kind: "idle" | "checking" | "match" | "wrong" } | { kind: "error"; message: string }>({ kind: "idle" });
+
+  async function check(event: React.FormEvent) {
+    event.preventDefault();
+    if (!passphrase || state.kind === "checking") return;
+    setState({ kind: "checking" });
+    try {
+      const matches = await api.checkPassphrase(connection.id, passphrase, withSalt ? salt : undefined);
+      setState({ kind: matches ? "match" : "wrong" });
+    } catch (failure) {
+      setState({ kind: "error", message: failure instanceof Error ? failure.message : "Couldn't check it." });
+    }
+  }
+
+  function downloadKit() {
+    downloadText(
+      recoveryKitFileName(connection.name),
+      recoveryKitText({
+        connectionName: connection.name,
+        provider: providerName,
+        place,
+        bucket: connection.bucket,
+        names: connection.encryptedNames ? "encrypted" : "readable",
+        passphrase,
+        salt: withSalt && salt ? salt : undefined,
+        createdAt: new Date(),
+      }),
+    );
+  }
+
+  return (
+    <form onSubmit={check} className="mt-3 space-y-2.5 border-t border-line pt-3">
+      <div>
+        <label htmlFor={`${fieldId}-passphrase`} className="block text-[12.5px] font-semibold text-ink">
+          Test your passphrase
+        </label>
+        <p className="mt-0.5 text-[12px] text-ink-muted">
+          Check you still have it while this server can read the files. Nothing is saved.
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <input
+          id={`${fieldId}-passphrase`}
+          type={shown ? "text" : "password"}
+          value={passphrase}
+          onChange={(event) => {
+            setPassphrase(event.target.value);
+            if (state.kind !== "checking") setState({ kind: "idle" });
+          }}
+          autoComplete="off"
+          spellCheck={false}
+          className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-accent"
+        />
+        <button
+          type="button"
+          onClick={() => setShown((current) => !current)}
+          aria-pressed={shown}
+          className="rounded-lg px-2.5 text-[12px] font-semibold text-ink-muted transition hover:bg-surface-sunken hover:text-ink"
+        >
+          {shown ? "Hide" : "Show"}
+        </button>
+        <button
+          type="submit"
+          disabled={!passphrase || state.kind === "checking"}
+          className="rounded-lg bg-accent-fill px-3 py-2 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {state.kind === "checking" ? "Checking…" : "Check"}
+        </button>
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-[12px] text-ink-muted">
+        <input
+          type="checkbox"
+          checked={withSalt}
+          onChange={(event) => setWithSalt(event.target.checked)}
+          className="size-3.5 cursor-pointer accent-[var(--accent-fill)]"
+        />
+        I gave a salt (rclone&rsquo;s password2) when connecting
+      </label>
+      {withSalt ? (
+        <input
+          aria-label="Salt"
+          type={shown ? "text" : "password"}
+          value={salt}
+          onChange={(event) => setSalt(event.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-accent"
+        />
+      ) : null}
+      <div aria-live="polite">
+        {state.kind === "match" ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-success-soft px-3 py-2 text-[12.5px] text-ink">
+            <span className="inline-flex items-center gap-1.5 font-medium text-success-ink">
+              <CheckIcon size={14} />
+              That&rsquo;s the right passphrase.
+            </span>
+            <button
+              type="button"
+              onClick={downloadKit}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-[12px] font-semibold text-ink transition hover:bg-surface-sunken"
+            >
+              <DownloadIcon size={12} />
+              Download recovery kit
+            </button>
+          </div>
+        ) : state.kind === "wrong" ? (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-ink">
+            That doesn&rsquo;t open this connection.{" "}
+            {withSalt ? "Check the passphrase and the salt." : "If you gave a salt when connecting, tick the box and add it."}
+          </p>
+        ) : state.kind === "error" ? (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12.5px] font-medium text-ink">
+            {state.message}
+          </p>
+        ) : null}
+      </div>
+    </form>
   );
 }

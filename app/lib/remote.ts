@@ -255,6 +255,10 @@ export const api = {
 
   remove: (id: string) => call<void>(`/api/connections/${id}`, { method: "DELETE" }),
 
+  /** Whether a passphrase (and rclone salt) opens an encrypted connection. Nothing changes. */
+  checkPassphrase: (id: string, passphrase: string, salt?: string) =>
+    call<{ matches: boolean }>(`/api/connections/${id}/passphrase`, { method: "POST", ...json({ passphrase, salt }) }).then((d) => d.matches),
+
   objects: (id: string, prefix: string, token?: string) =>
     call<RemoteListing>(
       `/api/connections/${id}/objects?prefix=${encodeURIComponent(prefix)}${token ? `&token=${encodeURIComponent(token)}` : ""}`,
