@@ -5,8 +5,9 @@
 #
 #   docker build -t jvinu:e2e . && JVINU_IMAGE=jvinu JVINU_VERSION=e2e scripts/home-e2e.sh
 #
-# Needs Docker Compose 2.24+, curl and jq; uses ports 80, 443 and 3000 (or E2E_HTTP_PORT,
-# E2E_HTTPS_PORT and JVINU_PORT, with a compose file that publishes Caddy on them). It
+# Needs Docker Compose 2.24+, curl and jq; uses ports 80, 443 and 3000. Other ports: set
+# JVINU_HTTP_PORT and JVINU_HTTPS_PORT (where Caddy is published) and E2E_HTTP_PORT and
+# E2E_HTTPS_PORT (where this script looks) to the same, and JVINU_PORT. It
 # removes its own containers and volumes at the end (projects jvinu-home-e2e, jvinu-plain-e2e).
 #
 #   1. no domain: plain http on port 80, first-boot storage, setup, upload, the warning
