@@ -143,7 +143,7 @@ export function SqlConsole({
               type="button"
               onClick={() => void run()}
               disabled={running || !sql.trim()}
-              className="spring inline-flex items-center gap-1.5 rounded-full bg-accent-fill px-4 py-2 text-[13.5px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.97] disabled:opacity-60"
+              className="spring inline-flex items-center gap-1.5 rounded-full bg-action px-4 py-2 text-[13.5px] font-semibold text-on-action shadow-card transition hover:bg-action-hover active:scale-[0.97] disabled:opacity-60"
             >
               {running ? "Running…" : "Run"}
               <kbd className="font-sans text-[11px] font-medium opacity-75">⌘↵</kbd>

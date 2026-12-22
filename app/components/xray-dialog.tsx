@@ -92,7 +92,7 @@ function Finding({
                       (failure) => setState({ error: failure instanceof Error ? failure.message : "That didn't work." }),
                     );
                   }}
-                  className="rounded-lg bg-accent-fill px-3 py-1.5 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
+                  className="rounded-lg bg-action px-3 py-1.5 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover disabled:opacity-60"
                 >
                   {state.busy ? "Working…" : FIX_LABELS[fix]}
                 </button>
@@ -206,7 +206,7 @@ export function XrayDialog({
             <a
               href={`/api/connections/${connection.id}/xray/report`}
               download
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent-fill px-3 py-1.5 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-action px-3 py-1.5 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover"
             >
               <DownloadIcon size={14} />
               PDF report

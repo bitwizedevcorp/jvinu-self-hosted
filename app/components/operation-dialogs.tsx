@@ -64,7 +64,7 @@ export function Modal({
 export const SECONDARY =
   "rounded-xl border border-line-strong bg-surface px-4 py-2 text-[13.5px] font-semibold text-ink transition hover:bg-surface-sunken active:scale-[0.98]";
 export const PRIMARY =
-  "spring rounded-xl bg-accent-fill px-4 py-2 text-[13.5px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98] disabled:opacity-60";
+  "spring rounded-xl bg-action px-4 py-2 text-[13.5px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98] disabled:opacity-60";
 export const DANGER =
   "spring rounded-xl bg-danger px-4 py-2 text-[13.5px] font-semibold text-white transition hover:brightness-95 active:scale-[0.98] disabled:opacity-60";
 

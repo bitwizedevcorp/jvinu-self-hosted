@@ -165,7 +165,7 @@ export function CompareDialog({
                 type="button"
                 onClick={() => void compare()}
                 disabled={busy}
-                className="spring shrink-0 rounded-full bg-accent-fill px-4 text-[13.5px] font-semibold text-white shadow-card transition hover:bg-accent-hover disabled:opacity-60"
+                className="spring shrink-0 rounded-full bg-action px-4 text-[13.5px] font-semibold text-on-action shadow-card transition hover:bg-action-hover disabled:opacity-60"
               >
                 {busy ? "Comparing…" : "Compare"}
               </button>

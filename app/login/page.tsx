@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { authConfig, currentUser } from "../lib/server/auth";
 import { announceSetup, passwordMode, setupCodeMatches } from "../lib/server/first-run";
+import { AppearanceControl } from "../components/theme";
 import { CookieNotice } from "../components/cookie-notice";
 import { Wordmark } from "../components/wordmark";
 import { twoFactorEnabled } from "../lib/server/two-factor";
@@ -31,11 +32,17 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const linkCode = typeof params.setup === "string" ? params.setup.slice(0, 64) : "";
 
   return (
-    <main className="flex min-h-dvh items-center justify-center px-4 py-10">
-      <div className="material w-full max-w-[400px] rounded-2xl border border-line p-8 shadow-panel">
-        <div className="text-center">
-          <Wordmark withTagline className="text-[30px] text-ink" />
-          <h1 className="mt-6 text-[17px] font-semibold text-ink">{mode === "setup" ? "Welcome" : "Sign in"}</h1>
+    <main className="sign-in relative isolate flex min-h-dvh flex-col items-center px-4">
+      <div aria-hidden="true" className="lake-view absolute inset-0 -z-10" />
+      <header className="flex w-full items-center justify-end py-5 sm:px-6 sm:py-7">
+        <AppearanceControl compact />
+      </header>
+      <div className="sign-in-panel my-auto w-full max-w-[408px] rounded-[30px] border border-white/60 px-6 py-8 sm:px-10 sm:py-10 dark:border-white/15">
+        <div className="flex flex-col items-center">
+          <Wordmark className="text-[41px] text-[#1d1d1f] sm:text-[45px] dark:text-white" />
+          <h1 className={mode === "setup" ? "mt-5 font-display text-2xl font-semibold tracking-tight" : "sr-only"}>
+            {mode === "setup" ? "Welcome to jvinu" : "Sign in to jvinu"}
+          </h1>
         </div>
 
         {config.problems.length ? (
@@ -65,7 +72,9 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           </>
         )}
       </div>
-      <CookieNotice />
+      <footer className="flex min-h-24 w-full items-end justify-center py-5">
+        <CookieNotice />
+      </footer>
     </main>
   );
 }

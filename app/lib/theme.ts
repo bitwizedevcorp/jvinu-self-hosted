@@ -2,19 +2,21 @@ export type ThemePreference = "system" | "light" | "dark";
 
 export const THEME_KEY = "jvinu-theme";
 const EVENT = "jvinu-theme-change";
+let sessionChoice: ThemePreference | undefined;
 
 /**
  * Runs in <head> before first paint (see layout.tsx). Kept as a string so the
  * exact same logic resolves the theme on the server-rendered page and in React.
  */
-export const THEME_SCRIPT = `(function(){try{var p=localStorage.getItem("${THEME_KEY}")||"system";var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}})()`;
+export const THEME_SCRIPT = `(function(){try{var p=localStorage.getItem("${THEME_KEY}");var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}})()`;
 
 export function readPreference(): ThemePreference {
+  if (sessionChoice) return sessionChoice;
   try {
     const value = localStorage.getItem(THEME_KEY);
-    return value === "light" || value === "dark" ? value : "system";
+    return value === "system" || value === "dark" ? value : "light";
   } catch {
-    return "system";
+    return "light";
   }
 }
 
@@ -24,16 +26,18 @@ function resolve(preference: ThemePreference): "light" | "dark" {
 }
 
 export function applyResolvedTheme(preference: ThemePreference = readPreference()) {
-  document.documentElement.setAttribute("data-theme", resolve(preference));
+  const theme = resolve(preference);
+  document.documentElement.setAttribute("data-theme", theme);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#111827" : "#eef8fc");
 }
 
 export function setPreference(preference: ThemePreference) {
   const commit = () => {
     try {
-      if (preference === "system") localStorage.removeItem(THEME_KEY);
-      else localStorage.setItem(THEME_KEY, preference);
+      localStorage.setItem(THEME_KEY, preference);
+      sessionChoice = undefined;
     } catch {
-      // Storage blocked: the choice still applies for this page.
+      sessionChoice = preference;
     }
     applyResolvedTheme(preference);
     window.dispatchEvent(new Event(EVENT));
@@ -50,16 +54,12 @@ export function setPreference(preference: ThemePreference) {
 
 export function subscribe(callback: () => void) {
   const media = window.matchMedia("(prefers-color-scheme: dark)");
-  const onSystemChange = () => {
-    if (readPreference() === "system") applyResolvedTheme("system");
-    callback();
-  };
   window.addEventListener(EVENT, callback);
   window.addEventListener("storage", callback);
-  media.addEventListener("change", onSystemChange);
+  media.addEventListener("change", callback);
   return () => {
     window.removeEventListener(EVENT, callback);
     window.removeEventListener("storage", callback);
-    media.removeEventListener("change", onSystemChange);
+    media.removeEventListener("change", callback);
   };
 }

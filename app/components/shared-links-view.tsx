@@ -29,7 +29,7 @@ export function SharedLinksView({
   connections: RemoteConnection[];
   /** The search box: narrows the list by file name or path. */
   query?: string;
-  /** Shows the shared file in its folder. */
+  /** Shows the shared file or folder where it is. */
   onReveal: (link: ShareLink) => void;
   onNotify: (message: string) => void;
 }) {
@@ -114,14 +114,16 @@ export function SharedLinksView({
               ? show === "active"
                 ? "None of your links work right now. Ended links stay listed for a month."
                 : "No links have ended yet."
-              : "Open a file and choose Share… — its link, and how often it's been downloaded, appear here."}
+              : "Choose Share… on a file or folder — its link, and how often it's been downloaded, appear here."}
           </p>
         </div>
       ) : (
         <ul className="space-y-1.5" aria-label="Share links">
           {shown.map((link) => {
             const active = link.state === "active";
-            const folder = link.key.includes("/") ? link.key.slice(0, link.key.lastIndexOf("/")) : "";
+            const isFolder = link.key.endsWith("/");
+            const path = isFolder ? link.key.slice(0, -1) : link.key;
+            const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
             return (
               <li
                 key={link.id}
@@ -135,7 +137,7 @@ export function SharedLinksView({
                   title="Show in its folder"
                   className="flex min-w-0 flex-1 basis-[240px] items-center gap-3 text-left"
                 >
-                  <FileGlyph preview={describeFile(link.name).preview} size={34} radius={10} />
+                  <FileGlyph preview={isFolder ? "folder" : describeFile(link.name).preview} size={34} radius={10} />
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-[13.5px] font-semibold text-ink">{link.name}</span>

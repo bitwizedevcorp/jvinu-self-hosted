@@ -177,7 +177,8 @@ describe("buying storage", () => {
   let orderId = "";
 
   it("starts a checkout at €3 a block, VAT included", async () => {
-    const { beginCheckout, planView } = await buyer();
+    const { beginCheckout, hasStorageOrder, planView } = await buyer();
+    expect(await hasStorageOrder()).toBe(false);
     expect((await planView()).priceCents).toBe(300);
     const url = await beginCheckout(2, "https://jvinu.example.org/dashboard", "a@example.com");
     expect(url).toBe("https://checkout.stripe.com/c/cs_1");
@@ -191,6 +192,7 @@ describe("buying storage", () => {
     orderId = body.get("client_reference_id")!;
     subscription.metadata = { order_id: orderId };
     expect((await planView()).status).toBe("pending");
+    expect(await hasStorageOrder()).toBe(true);
   });
 
   it("makes one bucket however often Stripe delivers, and connects it", async () => {
@@ -327,6 +329,7 @@ describe("buying storage", () => {
     const { findManaged } = await import("../app/lib/server/connections");
     expect(await findManaged("cloud-storage")).toBeUndefined();
     expect((await planView()).status).toBe("none");
+    expect(await (await buyer()).hasStorageOrder()).toBe(false);
   });
 
   it("emailed the customer about each change exactly once", () => {

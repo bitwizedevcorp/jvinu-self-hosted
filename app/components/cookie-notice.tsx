@@ -41,31 +41,22 @@ export function CookieNotice() {
   return (
     <section
       aria-label="Cookies"
-      className="material-thick tray-in fixed inset-x-3 bottom-3 z-50 rounded-2xl border border-line p-4 shadow-pop sm:inset-x-auto sm:bottom-5 sm:left-5 sm:w-[360px]"
+      className="tray-in flex items-center gap-3 rounded-2xl bg-surface-raised/85 px-4 py-3 text-[13px] text-ink shadow-card backdrop-blur-md sm:rounded-full sm:py-2"
     >
-      <div className="flex gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-strong">
-          <CookieIcon size={18} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-semibold text-ink">Only the cookies sign-in needs</p>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
-            jvinu uses a cookie to keep you signed in, and nothing else: no tracking, analytics or ads.
-          </p>
-          <div className="mt-3 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={close}
-              className="spring rounded-xl bg-accent-fill px-3.5 py-1.5 text-[13px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.97]"
-            >
-              Got it
-            </button>
-            <Link href="/cookies" className="text-[12.5px] font-medium text-accent-strong hover:underline">
-              What&rsquo;s stored, and why
-            </Link>
-          </div>
-        </div>
-      </div>
+      <CookieIcon size={18} className="shrink-0 text-ink-muted max-sm:hidden" />
+      <p>
+        Cookies keep you signed in.{" "}
+        <Link href="/cookies" className="font-medium text-accent-strong underline underline-offset-2">
+          Details
+        </Link>
+      </p>
+      <button
+        type="button"
+        onClick={close}
+        className="spring shrink-0 rounded-full bg-accent-soft px-3 py-1.5 font-semibold text-accent-strong transition hover:bg-accent/20 active:scale-[0.97]"
+      >
+        Got it
+      </button>
     </section>
   );
 }

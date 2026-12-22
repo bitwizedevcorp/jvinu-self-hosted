@@ -4,6 +4,7 @@ import { StorageUserError, type StorageDriver } from "@/app/lib/server/drivers/t
 import { guardConnection } from "@/app/lib/server/guard";
 import { fail, handle, readJson, tooLarge } from "@/app/lib/server/http";
 import { copyFor, shareBucket, shareBucketRefusal } from "@/app/lib/server/share-copies";
+import { planFolder } from "@/app/lib/server/share-serve";
 import { createShareLink, shareView } from "@/app/lib/server/shares";
 
 /** Links last at most a year; "no expiry" is chosen explicitly (null). */
@@ -30,7 +31,8 @@ async function describe(driver: StorageDriver, key: string): Promise<{ size: num
 /**
  * POST { key, expiresIn: seconds | null, maxDownloads: number | null, password?,
  * fromShareBucket? } → a new share link. Sharing reads, so read-only connections can share
- * too. With fromShareBucket, the file is copied to the share bucket (once per version) and
+ * too. A folder key ("photos/") shares everything in the folder, to look through
+ * and download file by file or as one zip. With fromShareBucket, the file is copied to the share bucket (once per version) and
  * the link serves the copy as soon as it's there.
  */
 export async function POST(request: Request, ctx: RouteContext<"/api/connections/[id]/shares">) {
@@ -47,7 +49,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/connections
       return fail("Expected a JSON body.", 400);
     }
     const key = typeof body.key === "string" ? body.key : "";
-    if (!key || key.startsWith("/") || key.endsWith("/") || Buffer.byteLength(key) > 1024) return fail("Choose a file to share.", 400);
+    if (!key || key.startsWith("/") || Buffer.byteLength(key) > 1024) return fail("Choose a file or folder to share.", 400);
     const expiresIn = body.expiresIn === null ? null : Number(body.expiresIn);
     if (expiresIn !== null && (!Number.isInteger(expiresIn) || expiresIn < 60 || expiresIn > MAX_LIFETIME))
       return fail("A link can last from a minute to a year, or have no expiry.", 400);
@@ -57,7 +59,15 @@ export async function POST(request: Request, ctx: RouteContext<"/api/connections
     const password = typeof body.password === "string" ? body.password : "";
     if (password && (password.length < 6 || password.length > 256)) return fail("A link password is 6 to 256 characters.", 400);
 
-    const { size, etag } = await describe(driverFor(connection), key);
+    // A key ending in "/" is a folder. What's in it can change, so its size isn't kept.
+    const isFolder = key.endsWith("/");
+    if (isFolder) {
+      if (body.fromShareBucket === true) return fail("Folders are shared from where they are, not through the share bucket.", 400);
+      // Refused now, rather than when someone opens the link: nothing to send, or too much for one zip.
+      const plan = await planFolder(connection, driverFor(connection), key, user.id);
+      if (!plan.files.length) return fail("That folder has no files to share.", 400);
+    }
+    const { size, etag } = isFolder ? { size: null, etag: null } : await describe(driverFor(connection), key);
 
     let copy;
     if (body.fromShareBucket === true) {
@@ -84,7 +94,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/connections
       maxDownloads,
       password: password || undefined,
       copyId: copy?.id ?? null,
-      meta: { name: key.split("/").pop() ?? key, size, etag },
+      meta: { name: key.split("/").filter(Boolean).pop() ?? key, size, etag },
     });
     await recordActivity({
       connectionId: connection.id,

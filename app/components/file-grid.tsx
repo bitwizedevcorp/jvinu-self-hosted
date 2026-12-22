@@ -3,7 +3,7 @@
 import { formatBytes, formatDate, type StorageNode } from "../lib/storage";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { thumbUrlFor } from "../lib/remote";
-import { FileGlyph, TINTS } from "./file-glyph";
+import { ListingGlyph, TINTS } from "./file-glyph";
 import { InfoIcon, StarIcon } from "./icons";
 import { useVirtualList } from "./use-virtual-list";
 
@@ -13,7 +13,7 @@ function TileArt({ node }: { node: StorageNode }) {
   const src = thumbUrlFor(node);
   return (
     <div className="relative flex aspect-4/3 items-center justify-center overflow-hidden rounded-xl" style={{ backgroundColor: TINTS[node.preview].bg }}>
-      <FileGlyph preview={node.preview} size={46} radius={14} onTint />
+      <ListingGlyph node={node} size={54} />
       {src && state !== "failed" ? (
         // eslint-disable-next-line @next/next/no-img-element -- already resized and cached by our server
         <img
@@ -85,7 +85,7 @@ export function FileGrid({
   });
 
   return (
-    <div ref={listRef} role="list" className="px-4 pt-4" style={{ paddingTop: 16 + paddingTop, paddingBottom: paddingBottom + 4 }}>
+    <div ref={listRef} role="list" className="px-0.5 pt-4" style={{ paddingTop: 16 + paddingTop, paddingBottom: paddingBottom + 4 }}>
       {items.map(({ index: row }) => (
         <div
           key={row}
@@ -124,16 +124,16 @@ export function FileGrid({
               className={`spring flex h-full cursor-pointer flex-col gap-3 rounded-2xl border p-3 transition ${
                 selected || isChecked
                   ? "border-accent bg-accent-soft shadow-[0_0_0_3px_var(--accent-soft)]"
-                  : "border-line bg-surface-raised/60 hover:-translate-y-px hover:border-line-strong hover:shadow-card"
+                  : "border-line/60 bg-surface-raised/50 hover:-translate-y-px hover:border-line-strong hover:shadow-card"
               }`}
             >
               <TileArt node={node} />
               <div className="min-w-0">
                 <p className="truncate text-[13.5px] font-medium text-ink">
-                  {isFolder ? `${node.name}/` : node.name}
+                  {node.name}
                 </p>
                 <p className="tnum mt-0.5 truncate text-[11.5px] text-ink-faint">
-                  {isFolder ? "Folder" : formatBytes(node.size)} · {formatDate(node.modified)}
+                  {isFolder ? "Folder" : formatBytes(node.size)}{node.modified ? ` · ${formatDate(node.modified)}` : ""}
                 </p>
               </div>
             </div>
