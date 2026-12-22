@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Poppins } from "next/font/google";
 import { headers } from "next/headers";
 import { SITE_DESCRIPTION, SITE_NAME } from "./lib/site";
 import { THEME_SCRIPT } from "./lib/theme";
+import { ThemeSync } from "./components/theme";
 import "./globals.css";
 
 /* SF Pro is the primary face on Apple platforms; Geist stands in elsewhere. */
@@ -33,10 +34,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f5f5f7" },
-    { media: "(prefers-color-scheme: dark)", color: "#161618" },
-  ],
+  themeColor: "#eef8fc",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
@@ -53,7 +51,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         {/* Resolve light/dark before first paint so there is no flash. */}
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        <ThemeSync />
+        {children}
+      </body>
     </html>
   );
 }

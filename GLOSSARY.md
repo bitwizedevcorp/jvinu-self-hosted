@@ -49,7 +49,7 @@ _Avoid_: cursor, next link, continuation
 ## Sharing
 
 **Share link**:
-A link anyone can open to download one file, with an optional password, expiry and download limit.
+A link anyone can open to download one file, or to look through one folder and download from it, with an optional password, expiry and download limit.
 _Avoid_: public link, signed URL (that's the provider's own short-lived link)
 
 **Redemption**:

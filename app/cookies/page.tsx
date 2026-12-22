@@ -65,10 +65,10 @@ export default function CookiesPage() {
             Cookies
           </span>
           <h1 className="mt-4 text-balance text-[38px] font-semibold leading-[1.06] tracking-[-0.035em] text-ink sm:text-[48px]">
-            Only the cookies sign-in needs
+            Only the cookies jvinu needs
           </h1>
           <p className="mt-4 text-pretty text-[17px] leading-relaxed text-ink-muted">
-            jvinu sets cookies to sign you in, and for nothing else: no tracking, analytics or advertising. Every one of them is
+            jvinu sets cookies to sign you in, and to open a shared folder that has a password. Nothing else: no tracking, analytics or advertising. Every one of them is
             needed for the app to work, so there&rsquo;s nothing to accept or refuse. Here is everything it keeps in your
             browser, and why.
           </p>
@@ -134,7 +134,7 @@ export default function CookiesPage() {
                   Signing out deletes the session cookie at once. Your browser can remove everything listed here: clear this
                   site&rsquo;s data in its settings. You can also block cookies for this site, but then you can&rsquo;t sign in.
                 </p>
-                <p>This page and share links set no cookies at all.</p>
+                <p>This page sets no cookies. Share links set one only when you open a folder that has a password.</p>
               </>
             }
           />

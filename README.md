@@ -204,7 +204,7 @@ website at jvinu.com — landing page and storage guide — is a separate projec
 | `JVINU_DOMAIN`, `JVINU_BIND` | HTTPS with an automatic certificate: `docker compose --profile proxy` — see [docs/https.md](docs/https.md). |
 | `JVINU_RESET_TWO_FACTOR` | `1` for one restart turns off two-step sign-in, if the phone and recovery codes are lost. |
 | `JVINU_SMTP_URL`, `JVINU_MAIL_FROM` | Email for storage customers' notices and the seller's alerts. |
-| `JVINU_STORAGE_STORE_URL` | Buy storage from a jvinu that sells it: adds **Storage plan** to the account menu — see [docs/sell-storage.md](docs/sell-storage.md). |
+| `JVINU_STORAGE_STORE_URL` | Lets admins manage an existing storage order from **Storage plan** in the account menu. See [docs/sell-storage.md](docs/sell-storage.md). |
 | `JVINU_SELLER_*` | Sell storage (€3 per 100 GB a month, VAT included) from Backblaze B2 or Wasabi, paid through Stripe — see [docs/sell-storage.md](docs/sell-storage.md) and the [legal templates](docs/legal/README.md). |
 
 Backups: `scripts/backup.mjs` and `scripts/restore.mjs` — see [docs/backups.md](docs/backups.md).
@@ -236,7 +236,10 @@ Every signed-in user sees every connection: there are no roles or per-user scopi
 
 ## Connecting storage
 
-**Connect Provider** offers each service by name; the server checks the credentials can list
+Open **Personal cloud** above your account to see how to set up [jvinu Home](#jvinu-home).
+If Home is already enabled, the same panel opens Photos and Documents.
+
+To connect an existing bucket or drive, choose **+** beside **Storage**. **Connect provider** offers each service by name; the server checks the credentials can list
 the bucket before saving anything, then stores them encrypted under `JVINU_SECRET`, bound to
 the connection's ID. They're never sent back to the page.
 
@@ -358,7 +361,8 @@ Details — where data lives, backups, using it from other tools, remote access 
 - **Share links** served by jvinu, on every provider: expiry, a download limit, an optional
   password (wrong guesses back off), and revoke. Downloads hand off to a short signed link where
   the provider makes one, and stream through jvinu otherwise; the recipient's page never
-  renders the file. **Shared links** lists each link with its download count
+  renders the file. A folder can be shared too: people look through
+  it and download single files, or all of it as one zip; each counts as one download. **Shared links** lists each link with its download count
 - **Share bucket:** mark one connection "share from here", and links to files elsewhere are
   served from a copy there (made once per file version, deleted when its links end), where
   downloads cost less. Direct provider-signed links remain an option

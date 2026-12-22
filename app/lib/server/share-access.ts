@@ -1,4 +1,6 @@
 import "server-only";
+import { timingSafeEqual } from "node:crypto";
+import { macWith } from "./crypto";
 import { clearMisses, forgetMiss, recordMiss, take, waitBeforeGuess } from "./rate-limit";
 import { findShareByToken, hashToken, passwordMatches, stateOf, type ShareLink } from "./shares";
 
@@ -12,7 +14,8 @@ export const REFUSALS = {
   expired: { status: 410, message: "This link has expired." },
   "used-up": { status: 410, message: "This link has reached its download limit." },
   revoked: { status: 410, message: "The person who shared this link has turned it off." },
-  gone: { status: 410, message: "The shared file isn't there any more." },
+  gone: { status: 410, message: "What was shared isn't there any more." },
+  "too-big": { status: 413, message: "This folder is too big to download as one zip. Ask whoever shared it to split it up." },
   busy: { status: 429, message: "This link is busy right now. Wait a moment and try again." },
   "password-needed": { status: 401, message: "This link needs a password." },
   "wrong-password": { status: 403, message: "That password isn't right." },
@@ -81,6 +84,26 @@ export async function openLink(token: string): Promise<{ link: ShareLink; passwo
   if (!found) return refusal("missing");
   const state = stateOf(found.link);
   return state === "active" ? found : refusal(state);
+}
+
+/** Set once a shared folder's password was given; its path is that link's page, so no other link gets it. */
+export const SHARE_COOKIE = "jvinu_share";
+export const UNLOCK_SECONDS = 12 * 3600;
+
+const unlockMac = (link: Pick<ShareLink, "id">, passwordHash: string, expires: number) =>
+  macWith("share-unlock", JSON.stringify([link.id, passwordHash, expires]));
+
+/** The cookie's value: when it stops working, signed for this link and this password. */
+export function unlockValue(link: Pick<ShareLink, "id">, passwordHash: string, now = Date.now()): string {
+  const expires = Math.floor(now / 1000) + UNLOCK_SECONDS;
+  return `${expires}.${unlockMac(link, passwordHash, expires)}`;
+}
+
+/** Whether a cookie's value shows this link's password was already given. */
+export function isUnlocked(link: Pick<ShareLink, "id">, passwordHash: string, value: string | undefined, now = Date.now()): boolean {
+  const match = /^(\d{1,12})\.([A-Za-z0-9_-]{43})$/.exec(value ?? "");
+  if (!match || Number(match[1]) * 1000 <= now) return false;
+  return timingSafeEqual(Buffer.from(match[2]), Buffer.from(unlockMac(link, passwordHash, Number(match[1]))));
 }
 
 /** Wrong guesses from one address back off after 5; from everyone together, after 20. */

@@ -4,7 +4,7 @@
  */
 export type Kept = { name: string; purpose: string; lifetime: string; when: string };
 
-/** First-party, HttpOnly cookies — all of them needed to sign in. */
+/** First-party, HttpOnly cookies — needed to sign in, or to open a folder shared with a password. */
 export const COOKIES: Kept[] = [
   {
     name: "jvinu_session",
@@ -24,6 +24,13 @@ export const COOKIES: Kept[] = [
     purpose: "Carries the single sign-on handshake, sealed, between this server and your identity provider.",
     lifetime: "10 minutes",
     when: "Only while signing in with single sign-on",
+  },
+  {
+    name: "jvinu_share",
+    purpose:
+      "Remembers that you gave a shared folder's password, so it isn't asked for at every file. It works for that one link, and holds only an expiry time, signed by the server.",
+    lifetime: "12 hours",
+    when: "Only when you open a shared folder that has a password",
   },
   {
     name: "jvinu_vault",

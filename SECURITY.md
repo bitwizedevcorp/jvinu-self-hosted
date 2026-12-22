@@ -28,7 +28,7 @@ ones you configure:
 | jvinu encryption keys | The database | Derived from your passphrase (rclone's scrypt parameters), sealed like credentials. The passphrase itself isn't kept. |
 | Sessions | The database and an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS) | Only a SHA-256 of the session token is stored. Every change also needs a per-session CSRF token and a same-origin request. A new password signs the other sessions out, whether it's changed in the browser or in `JVINU_ADMIN_PASSWORD` (checked at startup). |
 | Admin password chosen in the browser | The database | A scrypt hash only. Choosing it needs a one-time setup code from the server's log. `JVINU_ADMIN_PASSWORD`, when set, takes over. |
-| Share links | The database | Only a hash of each token; passwords as scrypt hashes; wrong guesses back off. |
+| Share links | The database | Only a hash of each token; passwords as scrypt hashes; wrong guesses back off. A shared folder's password, once given, is remembered for 12 hours by a signed `HttpOnly` cookie for that link only. |
 | Thumbnails | `/data/thumbs` | Size-capped; sealed with the connection's key when the connection uses jvinu encryption. |
 | Folder notes, stars, pins | The database | Plain text: don't put secrets in notes. |
 | Connection history | The database | Who did what, and when; no IP addresses. Kept 180 days. |

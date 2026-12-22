@@ -14,6 +14,9 @@ import { trimEndOf } from "../trim-end";
 /** What the owner and the recipient's page show, captured when the link is made. */
 export type ShareMeta = { name: string; size: number | null; etag?: string | null };
 
+/** A link to a folder has its folder key ("photos/"); recipients look through it, and download files or all of it as one zip. */
+export const isFolderShare = (link: Pick<ShareLink, "key">): boolean => link.key.endsWith("/");
+
 export type ShareState = "active" | "expired" | "used-up" | "revoked";
 
 export type ShareLink = {

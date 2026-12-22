@@ -160,7 +160,7 @@ function RateForm({
       <button
         type="submit"
         disabled={saving}
-        className="rounded-lg bg-accent-fill px-3 py-1.5 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
+        className="rounded-lg bg-action px-3 py-1.5 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover disabled:opacity-60"
       >
         Save
       </button>
@@ -421,7 +421,7 @@ export function AnalyticsDialog({
                           bytes={item.bytes}
                           max={data.byFolder[0]?.bytes ?? 0}
                           detail={`${Math.round((item.bytes / Math.max(data.bytes, 1)) * 100)}%`}
-                          color="var(--purple)"
+                          color="var(--teal)"
                         />
                       ))}
                     </ul>

@@ -976,7 +976,7 @@ export function AddProviderDialog({
                   />
                   <span>
                     <span className="flex flex-wrap items-center gap-1.5 text-[13.5px] font-medium text-ink">
-                      {option.value === "protected" ? <LockIcon size={13} className="text-success" /> : null}
+                      {option.value === "protected" ? <LockIcon size={13} className="text-key" /> : null}
                       {option.title}
                       {option.value === "protected" ? (
                         <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-success-ink">
@@ -1194,7 +1194,7 @@ export function AddProviderDialog({
           <button
             type="submit"
             disabled={submitting}
-            className="spring inline-flex items-center gap-2 rounded-xl bg-accent-fill px-4 py-2.5 text-[14px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
+            className="spring inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2.5 text-[14px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
           >
             <CheckIcon size={16} />
             {submitting ? "Verifying…" : "Connect"}

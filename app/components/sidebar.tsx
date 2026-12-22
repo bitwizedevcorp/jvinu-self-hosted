@@ -14,9 +14,11 @@ import { AccountMenu, type SignedInUser } from "./account-menu";
 import { ConnectionMenu } from "./connection-menu";
 import { useListing } from "../lib/queries";
 import { FileGlyph } from "./file-glyph";
+import { HomeLandscape } from "./home-landscape";
 import { Wordmark } from "./wordmark";
-import { BucketSymbol, FolderSymbol } from "./symbols";
+import { FolderSymbol } from "./symbols";
 import {
+  ArrowRightIcon,
   ChevronRight,
   ClockIcon,
   LinkIcon,
@@ -34,7 +36,7 @@ function DiskMeter({ disk }: { disk: DiskStatus }) {
   const percent = Math.round(disk.ratio * 100);
   const fill = disk.level === "full" ? "bg-danger" : disk.level === "warn" ? "bg-warning" : "bg-accent";
   return (
-    <div className="mb-1 ml-[26px] px-2.5 pb-1">
+    <div className="my-1 ml-[26px] px-2.5 pb-1">
       <div
         role="meter"
         aria-label="Storage disk used"
@@ -83,7 +85,8 @@ function ProviderMark({ provider }: { provider: Provider }) {
   const mark = markFor(provider);
   return (
     <span
-      className="flex size-7 shrink-0 items-center justify-center rounded-full text-[9px] font-bold tracking-tight text-white"
+      aria-hidden="true"
+      className="flex size-7 shrink-0 items-center justify-center rounded-[9px] text-[10px] font-bold tracking-tight text-white shadow-card"
       style={{ backgroundImage: `linear-gradient(140deg, ${mark.from}, ${mark.to})` }}
     >
       {mark.label}
@@ -94,38 +97,9 @@ function ProviderMark({ provider }: { provider: Provider }) {
 function SectionLabel({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between px-2.5 pb-1.5 pt-1">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-faint">{children}</p>
+      <p className="text-xs font-medium text-ink-faint">{children}</p>
       {aside}
     </div>
-  );
-}
-
-/**
- * Read-only as one quiet line with a switch, shown when a connection is open. On, nothing
- * can be uploaded, renamed or deleted from here; the row's lock shows it while closed.
- */
-function ReadOnlySwitch({ name, readOnly, onChange }: { name: string; readOnly: boolean; onChange: (readOnly: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={readOnly}
-      aria-label={`Read-only for ${name}`}
-      title={readOnly ? "Nothing can be uploaded, renamed or deleted" : "Turn on to stop uploads, renames and deletes"}
-      onClick={() => onChange(!readOnly)}
-      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
-    >
-      <LockIcon size={13} className={readOnly ? "text-warning" : "text-ink-faint"} />
-      <span className="flex-1">Read-only</span>
-      <span
-        aria-hidden="true"
-        className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors ${readOnly ? "bg-accent-fill" : "bg-line-strong"}`}
-      >
-        <span
-          className={`absolute top-[2px] size-[14px] rounded-full bg-white shadow-card transition-[left] ${readOnly ? "left-[14px]" : "left-[2px]"}`}
-        />
-      </span>
-    </button>
   );
 }
 
@@ -313,17 +287,6 @@ function FolderBranch({
   );
 }
 
-/** Measured on the last listing call to the bucket on screen — not an estimate. */
-export type ConnectionHealth = {
-  name: string;
-  /** Endpoint host, or the AWS region. */
-  target: string;
-  ok: boolean;
-  /** Round-trip time of that call, including this app's server hop. */
-  ms: number | null;
-  message?: string;
-};
-
 function QuickLink({
   icon,
   label,
@@ -344,16 +307,16 @@ function QuickLink({
       aria-current={active ? "page" : undefined}
       className={`spring flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] transition-colors ${
         active
-          ? "bg-accent-fill font-medium text-white"
+          ? "nav-selection font-medium text-accent-strong"
           : "text-ink hover:bg-surface-sunken"
       }`}
     >
-      <span className={active ? "text-white" : "text-accent"}>{icon}</span>
+      <span className={active ? "text-accent" : "text-ink-muted"}>{icon}</span>
       <span className="flex-1 truncate">{label}</span>
       {count ? (
         <span
           className={`tnum rounded-full px-1.5 text-[11px] font-semibold ${
-            active ? "bg-white/25 text-white" : "bg-surface-sunken text-ink-muted"
+            active ? "text-accent-strong" : "text-ink-muted"
           }`}
         >
           {count}
@@ -365,9 +328,9 @@ function QuickLink({
 
 export function Sidebar({
   providers,
-  openProviders,
-  onToggleProvider,
   onAddProvider,
+  home,
+  onPersonalCloud,
   onDeleteProvider,
   scope,
   onScopeChange,
@@ -384,9 +347,9 @@ export function Sidebar({
   disks = {},
 }: {
   providers: Provider[];
-  openProviders: ProviderId[];
-  onToggleProvider: (id: ProviderId) => void;
   onAddProvider: () => void;
+  home: boolean;
+  onPersonalCloud: () => void;
   onDeleteProvider: (id: ProviderId) => void;
   scope: Scope;
   onScopeChange: (scope: Exclude<Scope, "bucket">) => void;
@@ -408,193 +371,14 @@ export function Sidebar({
   const [confirmId, setConfirmId] = useState<ProviderId | null>(null);
 
   return (
-    <aside className="material flex h-full w-[260px] shrink-0 flex-col border-r border-line">
-      <div className="flex items-center px-4 pb-4 pt-4">
-        <Wordmark className="text-[15px] text-ink" />
+    <aside className="flex h-full w-[248px] shrink-0 flex-col bg-canvas max-lg:bg-linear-to-b max-lg:from-(--wallpaper-a) max-lg:via-canvas max-lg:to-(--wallpaper-b) lg:bg-transparent">
+      <div className="flex items-center px-6 py-6">
+        <Wordmark className="text-[24px] text-ink" />
       </div>
 
-      <nav className="scroll-quiet flex-1 overflow-y-auto px-3 pb-4 pt-3">
-        <SectionLabel
-          aside={
-            <span className="tnum text-[11px] font-medium text-ink-faint">
-              {providers.length} connected
-            </span>
-          }
-        >
-          Storage Locations
-        </SectionLabel>
-        <ul className="space-y-0.5">
-          {providers.map((provider) => {
-            const open = openProviders.includes(provider.id);
-            return (
-              <li key={provider.id}>
-                <div className="flex items-center gap-0.5 rounded-xl pr-1 transition-colors hover:bg-surface/70">
-                  <button
-                    type="button"
-                    onClick={() => onToggleProvider(provider.id)}
-                    aria-expanded={open}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-2 pl-2.5 pr-1 text-left"
-                  >
-                    <ProviderMark provider={provider} />
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                      <span title={provider.name} className="truncate text-[14px] font-medium text-ink">
-                        {provider.name}
-                      </span>
-                      {provider.encrypted ? (
-                        <span title="Encrypted with a passphrase (rclone crypt)" className="shrink-0 text-success">
-                          <KeyIcon size={12} />
-                          <span className="sr-only">, encrypted</span>
-                        </span>
-                      ) : null}
-                    </span>
-                    {provider.readOnly ? (
-                      <span title="Read-only: nothing can be changed here" className="shrink-0 text-warning">
-                        <LockIcon size={13} />
-                        <span className="sr-only">, read-only</span>
-                      </span>
-                    ) : null}
-                    <ChevronRight
-                      size={15}
-                      className={`shrink-0 text-ink-faint transition-transform ${open ? "rotate-90" : ""}`}
-                    />
-                  </button>
-                  {/* Settings, read-only and disconnect: one button that's always there, never over the name. */}
-                  {user.role === "admin" ? (
-                  <ConnectionMenu
-                    name={provider.name}
-                    readOnly={Boolean(provider.readOnly)}
-                    managed={Boolean(provider.managed)}
-                    onSettings={() => onOpenSettings(provider.id)}
-                    onToggleReadOnly={() => onToggleReadOnly(provider.id)}
-                    onDisconnect={() => setConfirmId(provider.id)}
-                  />
-                  ) : null}
-                </div>
-
-                {disks[provider.id] ? <DiskMeter disk={disks[provider.id]} /> : null}
-
-                {confirmId === provider.id ? (
-                  <div className="mb-1 ml-[26px] mt-1 rounded-xl border border-accent-ring bg-accent-soft/50 px-3 py-2.5">
-                    <p className="text-[12.5px] leading-relaxed text-ink">
-                      Disconnect <span className="font-semibold">{provider.name}</span>?{" "}
-                      Its saved keys are erased from this server. Nothing in the bucket changes.
-                    </p>
-                    <div className="mt-2 flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmId(null)}
-                        className="rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-ink-muted transition hover:bg-surface hover:text-ink"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmId(null);
-                          onDeleteProvider(provider.id);
-                        }}
-                        className="rounded-lg bg-accent px-2.5 py-1.5 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover"
-                      >
-                        Disconnect
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
-                {open ? (
-                  <div className="mb-1 ml-[26px] border-l border-line pl-2.5 pt-0.5">
-                    {provider.managed ? (
-                      <p className="truncate px-2.5 pb-1 text-[11px] text-ink-faint">Managed by this server</p>
-                    ) : provider.accessKeyHint ? (
-                      <p className="truncate px-2.5 pb-1 font-mono text-[11px] text-ink-faint">
-                        {provider.endpoint ? `${new URL(provider.endpoint).host} · ` : ""}
-                        {provider.accessKeyHint}
-                      </p>
-                    ) : null}
-                    {user.role === "admin" ? (
-                    <ReadOnlySwitch
-                      name={provider.name}
-                      readOnly={Boolean(provider.readOnly)}
-                      onChange={(value) => {
-                        if (value !== Boolean(provider.readOnly)) onToggleReadOnly(provider.id);
-                      }}
-                    />
-                    ) : null}
-                    {provider.buckets.length === 0 ? (
-                      <p className="px-2.5 py-1.5 text-[12.5px] text-ink-faint">No buckets yet</p>
-                    ) : null}
-                    <ul className="space-y-0.5" role="tree" aria-label={`${provider.name} buckets and folders`}>
-                    {provider.buckets.map((bucket) => {
-                      const here = scope === "bucket" && bucket.id === activeBucketId;
-                      // Filled only at the bucket root; inside a folder the folder row takes it.
-                      const active = here && (tree.activePath?.length ?? 0) === 0;
-                      const expanded = tree.isExpanded(bucket.id, []);
-                      return (
-                        <li key={bucket.id} role="treeitem" aria-expanded={expanded} aria-selected={active}>
-                          <div
-                            className={`spring flex w-full items-center gap-1 rounded-lg py-1.5 pl-1 pr-2.5 transition-colors ${
-                              active
-                                ? "bg-accent-fill font-medium text-white shadow-card"
-                                : here
-                                  ? "font-medium text-ink hover:bg-surface-sunken"
-                                  : "text-ink hover:bg-surface-sunken"
-                            }`}
-                          >
-                            <Disclosure
-                              expanded={expanded}
-                              label={bucket.name}
-                              inverted={active}
-                              onClick={() => tree.onToggle(bucket.id, [])}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => onBucketSelect(bucket.id)}
-                              aria-current={active ? "page" : undefined}
-                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                            >
-                              <BucketSymbol size={17} inverted={active} />
-                              {/* Where it lives goes in the tooltip: the name gets the room. */}
-                              <span
-                                className="flex-1 truncate text-[13px]"
-                                title={`${bucket.name} · ${isLocalEndpoint(provider.endpoint) ? "local" : bucket.region || provider.accessKeyHint}`}
-                              >
-                                {bucket.name}
-                              </span>
-                            </button>
-                          </div>
-                          {expanded ? (
-                            <FolderBranch
-                              tree={tree}
-                              bucketId={bucket.id}
-                              path={[]}
-                              depth={0}
-                              activeBucketId={scope === "bucket" ? activeBucketId : ""}
-                            />
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                    </ul>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-
-        {user.role === "admin" ? (
-        <button
-          type="button"
-          onClick={onAddProvider}
-          className="spring mt-2 flex w-full items-center justify-center gap-1.5 rounded-full border border-line-strong px-3 py-1.5 text-[13px] font-medium text-accent-strong transition hover:bg-accent-soft active:scale-[0.98]"
-        >
-          <PlusIcon size={14} />
-          Connect Provider
-        </button>
-        ) : null}
-
-        <div className="pt-5">
-          <SectionLabel>Quick Access</SectionLabel>
+      <nav className="scroll-quiet flex-1 overflow-y-auto px-3 pb-4">
+        <div className="mb-5">
+          <SectionLabel>Quick access</SectionLabel>
           <div className="space-y-0.5">
             <QuickLink
               icon={<StarIcon size={16} />}
@@ -626,9 +410,131 @@ export function Sidebar({
           </div>
         </div>
 
+        <SectionLabel
+          aside={user.role === "admin" ? (
+            <button
+              type="button"
+              onClick={onAddProvider}
+              title="Connect provider"
+              aria-label="Connect provider"
+              className="flex size-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-sunken hover:text-ink"
+            >
+              <PlusIcon size={16} />
+            </button>
+          ) : null}
+        >
+          Storage
+        </SectionLabel>
+        <ul className="space-y-1" role="tree" aria-label="Storage locations">
+          {providers.flatMap((provider) => provider.buckets.map((bucket) => {
+            const here = scope === "bucket" && bucket.id === activeBucketId;
+            const active = here && !tree.activePath?.length;
+            const expanded = tree.isExpanded(bucket.id, []);
+            const showBucket = provider.name.toLowerCase() !== bucket.name.toLowerCase();
+            return (
+              <li key={bucket.id} role="treeitem" aria-expanded={expanded} aria-selected={active}>
+                <div className={`flex items-center gap-1 rounded-xl px-1 transition-colors ${here ? "nav-selection text-accent-strong" : "hover:bg-surface-sunken"}`}>
+                  <Disclosure expanded={expanded} label={provider.name} onClick={() => tree.onToggle(bucket.id, [])} />
+                  <button
+                    type="button"
+                    onClick={() => onBucketSelect(bucket.id)}
+                    aria-current={active ? "page" : undefined}
+                    title={`${bucket.name} · ${isLocalEndpoint(provider.endpoint) ? "local" : bucket.region || provider.accessKeyHint}`}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-left"
+                  >
+                    <ProviderMark provider={provider} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-[13.5px] font-semibold">{provider.name}</span>
+                        {provider.encrypted ? (
+                          <span title="Encrypted with a passphrase (rclone crypt)" className="shrink-0 text-key">
+                            <KeyIcon size={13} />
+                            <span className="sr-only">, encrypted</span>
+                          </span>
+                        ) : null}
+                        {provider.readOnly ? (
+                          <span title="Read-only" className="shrink-0 text-ink-muted">
+                            <LockIcon size={13} />
+                            <span className="sr-only">, read-only</span>
+                          </span>
+                        ) : null}
+                      </span>
+                      {showBucket ? <span className="mt-0.5 block truncate text-xs text-ink-muted">{bucket.name}</span> : null}
+                    </span>
+                  </button>
+                  {/* Settings, read-only and disconnect: one button that's always there, never over the name. */}
+                  {user.role === "admin" ? (
+                    <ConnectionMenu
+                      name={provider.name}
+                      readOnly={Boolean(provider.readOnly)}
+                      managed={Boolean(provider.managed)}
+                      onSettings={() => onOpenSettings(provider.id)}
+                      onToggleReadOnly={() => onToggleReadOnly(provider.id)}
+                      onDisconnect={() => setConfirmId(provider.id)}
+                    />
+                  ) : null}
+                </div>
+
+                {disks[provider.id] ? <DiskMeter disk={disks[provider.id]} /> : null}
+
+                {confirmId === provider.id ? (
+                  <div className="mb-1 ml-[26px] mt-1 rounded-xl border border-accent-ring bg-accent-soft/50 px-3 py-2.5">
+                    <p className="text-[12.5px] leading-relaxed text-ink">
+                      Disconnect <span className="font-semibold">{provider.name}</span>?{" "}
+                      Its saved keys are erased from this server. Nothing in the bucket changes.
+                    </p>
+                    <div className="mt-2 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmId(null)}
+                        className="rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-ink-muted transition hover:bg-surface hover:text-ink"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmId(null);
+                          onDeleteProvider(provider.id);
+                        }}
+                        className="rounded-lg bg-action px-2.5 py-1.5 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover"
+                      >
+                        Disconnect
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {expanded ? (
+                  <div className="mb-1 ml-3.5 border-l border-line pl-2 pt-1">
+                    <FolderBranch
+                      tree={tree}
+                      bucketId={bucket.id}
+                      path={[]}
+                      depth={0}
+                      activeBucketId={scope === "bucket" ? activeBucketId : ""}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          }))}
+        </ul>
       </nav>
 
-      <div className="px-3 pb-4">
+      <div className="px-3 py-3">
+        <button
+          type="button"
+          onClick={onPersonalCloud}
+          className="group relative flex h-[clamp(74px,18dvh,144px)] w-full flex-col overflow-hidden rounded-[20px] bg-canvas-deep p-3.5 text-left shadow-card transition hover:shadow-panel"
+        >
+          <HomeLandscape />
+          <span className="relative font-display text-[15px] font-semibold tracking-tight text-ink">Personal cloud</span>
+          <span className="relative mt-0.5 inline-flex items-center gap-1 text-[12px] font-medium text-accent-strong underline-offset-2 group-hover:underline">
+            {home ? "View jvinu Home" : "Set up jvinu Home"}
+            <ArrowRightIcon size={13} />
+          </span>
+        </button>
         <AccountMenu user={user} onSignOut={onSignOut} />
       </div>
     </aside>

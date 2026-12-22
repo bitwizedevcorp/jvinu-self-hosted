@@ -123,7 +123,7 @@ function NoteEditor({ note, onCancel, onSave }: { note: FolderNote | null; onCan
           type="button"
           disabled={saving}
           onClick={() => void save(body)}
-          className="rounded-lg bg-accent-fill px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
+          className="rounded-lg bg-action px-3 py-1.5 text-[12.5px] font-semibold text-on-action hover:bg-action-hover disabled:opacity-60"
         >
           Save
         </button>

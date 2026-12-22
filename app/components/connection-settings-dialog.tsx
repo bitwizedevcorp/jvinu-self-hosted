@@ -117,7 +117,7 @@ export function ConnectionSettingsDialog({
 
           <section className="rounded-2xl border border-line bg-surface p-4">
             <h3 className="flex items-center gap-2 text-[13.5px] font-semibold text-ink">
-              <KeyIcon size={14} className={connection.encrypted ? "text-success" : "text-ink-faint"} />
+              <KeyIcon size={14} className={connection.encrypted ? "text-key" : "text-ink-faint"} />
               jvinu encryption
             </h3>
             <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
@@ -188,7 +188,7 @@ export function ConnectionSettingsDialog({
                     <button
                       type="submit"
                       disabled={saving}
-                      className="shrink-0 rounded-lg bg-accent-fill px-3 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
+                      className="shrink-0 rounded-lg bg-action px-3 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover disabled:opacity-60"
                     >
                       Share from here
                     </button>
@@ -239,7 +239,7 @@ export function ConnectionSettingsDialog({
                   <button
                     type="submit"
                     disabled={saving || publicBase.trim() === (connection.settings.publicBaseUrl ?? "")}
-                    className="shrink-0 rounded-lg bg-accent-fill px-3 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover disabled:opacity-50"
+                    className="shrink-0 rounded-lg bg-action px-3 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover disabled:opacity-50"
                   >
                     {publicBase.trim() || !connection.settings.publicBaseUrl ? "Save" : "Remove"}
                   </button>
@@ -339,7 +339,7 @@ function PassphraseCheck({ connection, providerName, place }: { connection: Remo
         <button
           type="submit"
           disabled={!passphrase || state.kind === "checking"}
-          className="rounded-lg bg-accent-fill px-3 py-2 text-[12.5px] font-semibold text-white transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+          className="rounded-lg bg-action px-3 py-2 text-[12.5px] font-semibold text-on-action transition hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-60"
         >
           {state.kind === "checking" ? "Checking…" : "Check"}
         </button>
