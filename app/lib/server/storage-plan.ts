@@ -85,6 +85,11 @@ async function savedOrder(): Promise<Saved | null> {
   }
 }
 
+/** Include pending orders so a payment in progress can still return to the dashboard. */
+export async function hasStorageOrder(): Promise<boolean> {
+  return Boolean(storeUrl() && (await savedOrder()));
+}
+
 async function saveOrder(saved: Saved | null) {
   const database = await db();
   if (!saved) {

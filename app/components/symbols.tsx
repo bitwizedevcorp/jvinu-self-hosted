@@ -6,9 +6,9 @@
 type SymbolProps = { size?: number; className?: string; inverted?: boolean };
 
 const FOLDER = {
-  back: "#3d8ff0",
-  front: "#6cb4fb",
-  shine: "#a9d4ff",
+  back: "#137bad",
+  front: "#47b3e8",
+  shine: "#a6e2fc",
   paper: "#f4f8ff",
 };
 

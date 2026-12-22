@@ -11,32 +11,28 @@ import {
 import { DisplayIcon, MoonIcon, SunIcon } from "./icons";
 
 export function useThemePreference(): ThemePreference {
-  return useSyncExternalStore(subscribe, readPreference, () => "system");
+  return useSyncExternalStore(subscribe, readPreference, () => "light");
 }
 
-/**
- * The <head> script sets the theme before paint; React's dev Strict Mode remount
- * then resets <html> attributes, so re-apply once, before paint. No-op in production.
- */
+/** Keep the initial theme in sync with changes from other tabs and the OS. */
 export function ThemeSync() {
-  const preference = useThemePreference();
   useLayoutEffect(() => {
-    applyResolvedTheme(preference);
-  }, [preference]);
+    applyResolvedTheme();
+    return subscribe(() => applyResolvedTheme());
+  }, []);
   return null;
 }
 
 const OPTIONS: { value: ThemePreference; label: string; Icon: typeof SunIcon }[] = [
-  { value: "system", label: "Auto", Icon: DisplayIcon },
   { value: "light", label: "Light", Icon: SunIcon },
+  { value: "system", label: "Auto", Icon: DisplayIcon },
   { value: "dark", label: "Dark", Icon: MoonIcon },
 ];
 
-/** macOS-style segmented control for System / Light / Dark. */
-export function AppearanceControl() {
+export function AppearanceControl({ compact = false }: { compact?: boolean }) {
   const preference = useThemePreference();
   return (
-    <div role="radiogroup" aria-label="Appearance" className="grid grid-cols-3 gap-0.5 rounded-lg bg-surface-sunken p-0.5">
+    <div role="radiogroup" aria-label="Appearance" className={`grid grid-cols-3 gap-0.5 rounded-full p-1 ${compact ? "bg-surface-raised/75 shadow-card backdrop-blur-md" : "bg-surface-sunken"}`}>
       {OPTIONS.map(({ value, label, Icon }) => {
         const active = preference === value;
         return (
@@ -45,13 +41,14 @@ export function AppearanceControl() {
             type="button"
             role="radio"
             aria-checked={active}
+            title={label}
             onClick={() => setPreference(value)}
-            className={`spring flex items-center justify-center gap-1 rounded-md py-1.5 text-[12px] font-medium transition active:scale-[0.97] ${
-              active ? "bg-surface-raised text-ink shadow-card" : "text-ink-muted hover:text-ink"
+            className={`spring flex items-center justify-center gap-1 rounded-full text-[12px] font-medium transition active:scale-[0.97] ${compact ? "size-8" : "py-1.5"} ${
+              active ? "bg-surface-raised text-accent-strong shadow-sm dark:bg-accent-soft dark:ring-1 dark:ring-accent/40" : "text-ink-muted hover:text-ink"
             }`}
           >
-            <Icon size={13} />
-            {label}
+            <Icon size={compact ? 17 : 13} className={active && value !== "system" ? "text-key" : undefined} />
+            <span className={compact ? "sr-only" : undefined}>{label}</span>
           </button>
         );
       })}

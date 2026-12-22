@@ -2,7 +2,7 @@ import { actorOf, recordActivity } from "@/app/lib/server/activity";
 import { driverFor } from "@/app/lib/server/drivers";
 import { guardConnection } from "@/app/lib/server/guard";
 import { fail, handle, readJson, tooLarge } from "@/app/lib/server/http";
-import { issueTicket, planZip, redeemTicket, zipDownload, type ZipItem, type ZipPlan } from "@/app/lib/server/zip-plan";
+import { issueTicket, planZip, redeemTicket, zipResponse, type ZipItem, type ZipPlan } from "@/app/lib/server/zip-plan";
 
 /** A ticket can be fetched again (a retried download); the history has it once. */
 const recorded = new WeakSet<ZipPlan>();
@@ -73,15 +73,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/connections/
       });
     }
 
-    const { stream, length } = zipDownload(plan, driverFor(guarded.connection));
-    const headers = new Headers({
-      "content-type": "application/zip",
-      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(plan.name)}`,
-      "cache-control": "private, no-store",
-      "x-content-type-options": "nosniff",
-    });
-    if (length !== null) headers.set("content-length", String(length));
-    return new Response(stream, { headers });
+    return zipResponse(plan, driverFor(guarded.connection));
   } catch (error) {
     return handle(error);
   }

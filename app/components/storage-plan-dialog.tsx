@@ -5,13 +5,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { keys } from "../lib/queries";
 import { api } from "../lib/remote";
 import { formatBytes } from "../lib/storage";
-import { BLOCK_GB, formatEur, MAX_BLOCKS, type PlanView } from "../lib/storage-plan";
+import { BLOCK_GB, formatEur, type PlanView } from "../lib/storage-plan";
 import { CheckIcon, CloseIcon, CloudIcon, ExternalIcon } from "./icons";
 
 /** Why the dialog opened: from the menu, or back from the payment or billing page. */
 export type PlanReturn = "paid" | "canceled" | "managed" | null;
 
-const QUICK = [1, 5, 10, 20];
 const sizeLabel = (blocks: number) => {
   const gb = blocks * BLOCK_GB;
   return gb >= 1000 && gb % 1000 === 0 ? `${gb / 1000} TB` : `${gb.toLocaleString("en-US")} GB`;
@@ -21,22 +20,16 @@ const sizeLabel = (blocks: number) => {
 const WAIT_MS = 120_000;
 
 const BUTTON_PRIMARY =
-  "spring rounded-xl bg-accent-fill px-4 py-2 text-[13.5px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98] disabled:opacity-60";
+  "spring rounded-xl bg-action px-4 py-2 text-[13.5px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98] disabled:opacity-60";
 const BUTTON_SECONDARY =
   "rounded-xl border border-line-strong bg-surface px-4 py-2 text-[13.5px] font-semibold text-ink transition hover:bg-surface-sunken disabled:opacity-60";
 
-/**
- * Buying storage for this server: pick a size, pay on Stripe, and a "Cloud storage"
- * connection appears once the payment is confirmed. With a plan, it shows usage and
- * opens the billing page to change size, update the card, or cancel.
- */
+/** Usage and billing for an existing storage order. */
 export function StoragePlanDialog({ returning, onClose }: { returning: PlanReturn; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<PlanView | null>(null);
-  const [blocks, setBlocks] = useState(1);
-  const [billing, setBilling] = useState<"month" | "year">("month");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(returning === "paid");
@@ -54,7 +47,6 @@ export function StoragePlanDialog({ returning, onClose }: { returning: PlanRetur
       .then((view) => {
         if (stopped) return;
         setPlan(view);
-        setBlocks((current) => Math.max(current, view.minBlocks));
         if (returning === "managed") void queryClient.invalidateQueries({ queryKey: ["disk"] });
       })
       .catch((failure: Error) => !stopped && setError(failure.message));
@@ -98,19 +90,6 @@ export function StoragePlanDialog({ returning, onClose }: { returning: PlanRetur
     };
   }, [waiting, queryClient]);
 
-  async function buy() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { checkoutUrl } = await api.buyStorage(blocks, billing);
-      window.location.assign(checkoutUrl);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Couldn't start the payment.");
-      setBusy(false);
-    }
-  }
-
   async function manage() {
     if (busy) return;
     setBusy(true);
@@ -146,11 +125,8 @@ export function StoragePlanDialog({ returning, onClose }: { returning: PlanRetur
           </span>
           <div className="min-w-0 flex-1">
             <h2 id={`${id}-title`} className="text-[16px] font-semibold text-ink">
-              {hasPlan ? "Storage plan" : "Buy storage"}
+              Storage plan
             </h2>
-            <p className="text-[12.5px] text-ink-muted">
-              {plan ? `${formatEur(plan.priceCents)} per ${BLOCK_GB} GB a month, VAT included` : "Loading…"}
-            </p>
           </div>
           <button
             type="button"
@@ -189,102 +165,10 @@ export function StoragePlanDialog({ returning, onClose }: { returning: PlanRetur
             </div>
           ) : hasPlan && plan ? (
             <PlanSummary plan={plan} />
-          ) : plan && !plan.available ? (
-            <p className="text-[13.5px] text-ink-muted">Buying storage isn&rsquo;t set up on this server.</p>
-          ) : plan ? (
-            <>
-              <p className="text-[13.5px] leading-relaxed text-ink-muted">
-                A private bucket for this jvinu. Add or remove space, or cancel, at any time from this menu.
-              </p>
-              {plan.yearlyPriceCents ? (
-                <div role="group" aria-label="Billing" className="flex gap-0.5 rounded-xl bg-surface-sunken p-0.5">
-                  {(["month", "year"] as const).map((period) => (
-                    <button
-                      key={period}
-                      type="button"
-                      aria-pressed={billing === period}
-                      onClick={() => setBilling(period)}
-                      className={`flex-1 rounded-lg px-3 py-1.5 text-[13px] font-semibold transition ${
-                        billing === period ? "bg-surface-raised text-ink shadow-card" : "text-ink-muted hover:text-ink"
-                      }`}
-                    >
-                      {period === "month" ? "Monthly" : "Yearly"}
-                      {period === "year" && (plan.yearlyPriceCents ?? Infinity) < plan.priceCents * 12 ? (
-                        <span className="ml-1.5 text-[11.5px] font-semibold text-success-ink">
-                          save {Math.round((1 - (plan.yearlyPriceCents ?? 0) / (plan.priceCents * 12)) * 100)}%
-                        </span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <fieldset>
-                <legend className="text-[12.5px] font-medium text-ink">How much space?</legend>
-                <div className="mt-2 grid grid-cols-4 gap-1.5">
-                  {[...new Set([plan.minBlocks, ...QUICK.filter((option) => option > plan.minBlocks)])].slice(0, 4).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      aria-pressed={blocks === option}
-                      onClick={() => setBlocks(option)}
-                      className={`rounded-xl border px-2 py-2 text-[13px] font-semibold transition ${
-                        blocks === option
-                          ? "border-accent bg-accent-soft text-accent-strong"
-                          : "border-line bg-surface text-ink hover:bg-surface-sunken"
-                      }`}
-                    >
-                      {sizeLabel(option)}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label={`${BLOCK_GB} GB less`}
-                    disabled={blocks <= plan.minBlocks}
-                    onClick={() => setBlocks((value) => Math.max(plan.minBlocks, value - 1))}
-                    className="flex size-9 items-center justify-center rounded-xl border border-line text-[16px] font-semibold text-ink transition hover:bg-surface-sunken disabled:opacity-40"
-                  >
-                    −
-                  </button>
-                  <output
-                    htmlFor={`${id}-total`}
-                    aria-live="polite"
-                    className="tnum flex-1 text-center text-[15px] font-semibold text-ink"
-                  >
-                    {sizeLabel(blocks)}
-                  </output>
-                  <button
-                    type="button"
-                    aria-label={`${BLOCK_GB} GB more`}
-                    disabled={blocks >= MAX_BLOCKS}
-                    onClick={() => setBlocks((value) => Math.min(MAX_BLOCKS, value + 1))}
-                    className="flex size-9 items-center justify-center rounded-xl border border-line text-[16px] font-semibold text-ink transition hover:bg-surface-sunken disabled:opacity-40"
-                  >
-                    +
-                  </button>
-                </div>
-              </fieldset>
-              <div id={`${id}-total`} className="flex items-baseline justify-between rounded-xl bg-surface-sunken px-3.5 py-3">
-                <span className="text-[13px] text-ink-muted">{billing === "year" ? "Per year" : "Per month"}, VAT included</span>
-                <span className="tnum text-[18px] font-semibold text-ink">
-                  {formatEur((billing === "year" && plan.yearlyPriceCents ? plan.yearlyPriceCents : plan.priceCents) * blocks)}
-                </span>
-              </div>
-              <p className="text-[12px] leading-relaxed text-ink-faint">
-                Payment is handled by Stripe. Uploads stop when the plan is full; downloads are included.
-                {plan.termsUrl ? (
-                  <>
-                    {" "}
-                    By continuing you agree to the{" "}
-                    <a href={plan.termsUrl} target="_blank" rel="noreferrer noopener" className="font-medium text-accent-strong hover:underline">
-                      storage terms
-                    </a>
-                    .
-                  </>
-                ) : null}
-              </p>
-            </>
+          ) : plan && returning !== "canceled" && !timedOut ? (
+            <p className="text-[13.5px] text-ink-muted">
+              {plan.status === "pending" ? "Payment has not been confirmed." : "No active storage plan."}
+            </p>
           ) : null}
 
           {timedOut ? (
@@ -302,16 +186,12 @@ export function StoragePlanDialog({ returning, onClose }: { returning: PlanRetur
 
         <footer className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
           <button type="button" onClick={close} className={BUTTON_SECONDARY}>
-            {hasPlan || waiting ? "Close" : "Not now"}
+            Close
           </button>
           {hasPlan && !waiting ? (
             <button type="button" onClick={() => void manage()} disabled={busy} className={`${BUTTON_PRIMARY} flex items-center gap-1.5`}>
               {busy ? "Opening…" : "Manage plan"}
               <ExternalIcon size={14} />
-            </button>
-          ) : !hasPlan && !waiting && plan?.available ? (
-            <button type="button" onClick={() => void buy()} disabled={busy} className={BUTTON_PRIMARY}>
-              {busy ? "Opening payment…" : `Continue to payment`}
             </button>
           ) : null}
         </footer>

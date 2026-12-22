@@ -23,7 +23,7 @@ export type SignedInUser = {
   provider: "password" | "oidc";
   /** The server offers the cloud-backup waitlist (JVINU_WAITLIST_URL is set). */
   waitlist?: boolean;
-  /** The server can buy storage (JVINU_STORAGE_STORE_URL is set). */
+  /** The admin has an existing storage order to manage. */
   storagePlan?: boolean;
   /** Admins manage connections and the storage plan; members use what's connected. */
   role: "admin" | "member";
@@ -77,7 +77,7 @@ export function Avatar({ name, size = 32, src }: { name: string; size?: number; 
         width: size,
         height: size,
         fontSize: Math.round(size * 0.36),
-        backgroundImage: "linear-gradient(160deg, #8e8e93, #48484a)",
+        backgroundImage: "linear-gradient(145deg, #087e90, #15558c)",
       }}
     >
       {initialsOf(name)}
@@ -88,9 +88,11 @@ export function Avatar({ name, size = 32, src }: { name: string; size?: number; 
 export function AccountMenu({
   user,
   onSignOut,
+  inHeader = false,
 }: {
   user: SignedInUser;
   onSignOut: () => void;
+  inHeader?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [waitlistOpen, setWaitlistOpen] = useState(false);
@@ -112,8 +114,8 @@ export function AccountMenu({
   const detail =
     user.email ??
     (user.provider === "password"
-      ? "Signed in with the admin password"
-      : "Signed in with SSO");
+      ? "Administrator"
+      : "Single sign-on");
 
   useEffect(() => {
     if (!user.storagePlan || user.role !== "admin") return;
@@ -139,7 +141,7 @@ export function AccountMenu({
   return (
     <div // NOSONAR: catches Escape bubbling up from the menu inside, so it doesn't also clear the selection
       ref={wrapperRef}
-      className="relative mt-2"
+      className={inHeader ? "relative min-w-0 max-w-52" : "relative mt-2"}
       // Keep Esc from also clearing the file selection behind the menu.
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !open) return;
@@ -151,10 +153,10 @@ export function AccountMenu({
         type="button"
         onClick={() => setOpen((current) => !current)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface/70"
+        className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-sunken"
       >
         <Avatar name={user.name} src={photo} />
-        <span className="min-w-0 flex-1">
+        <span className={inHeader ? "min-w-0 flex-1 max-sm:sr-only" : "min-w-0 flex-1"}>
           <span className="block truncate text-[13.5px] font-semibold text-ink">
             {user.name}
           </span>
@@ -166,7 +168,9 @@ export function AccountMenu({
       </button>
 
       {open ? (
-        <div className="material-thick pop-in absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-30 origin-bottom overflow-hidden rounded-2xl border border-line p-1.5 shadow-pop">
+        <div className={`material-thick pop-in absolute z-30 max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-2xl border border-line p-1.5 shadow-pop ${
+          inHeader ? "top-full right-0 w-60 origin-top-right" : "inset-x-0 bottom-[calc(100%+0.5rem)] origin-bottom"
+        }`}>
           <div className="flex items-center gap-2.5 px-2 pb-2 pt-1.5">
             <Avatar name={user.name} size={36} src={photo} />
             <div className="min-w-0 flex-1">
@@ -238,7 +242,6 @@ export function AccountMenu({
             >
               <CloudIcon size={16} className="text-ink-faint" />
               <span className="flex-1">Storage plan</span>
-              <span className="text-[11.5px] text-ink-faint">Buy space</span>
             </button>
           ) : null}
 
