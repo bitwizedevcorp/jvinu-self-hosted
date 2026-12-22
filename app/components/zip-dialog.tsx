@@ -125,7 +125,7 @@ export function ZipDialog({
               // Closing after the click lets the browser start the download first.
               window.setTimeout(() => ref.current?.close(), 0);
             }}
-            className="spring inline-flex items-center gap-2 rounded-xl bg-accent-fill px-4 py-2 text-[14px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98]"
+            className="spring inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-[14px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98]"
           >
             <DownloadIcon size={15} />
             Download

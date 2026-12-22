@@ -36,6 +36,7 @@ import {
   keyOf,
   metaOf,
   prefixOf,
+  folderNode,
   savedNode,
   searchToNodes,
   type SavedItem,
@@ -50,7 +51,7 @@ import {
 import { LAKE_LABELS, type LakeRoot, type TableChange } from "../lib/data-types";
 import { AddProviderDialog, type ConnectValues } from "./add-provider-dialog";
 import { DeleteDialog, DestinationDialog, RenameDialog } from "./operation-dialogs";
-import type { SignedInUser } from "./account-menu";
+import { AccountMenu, type SignedInUser } from "./account-menu";
 import { AnalyticsDialog } from "./analytics-dialog";
 import { XrayDialog } from "./xray-dialog";
 import { HistoryDialog } from "./history-dialog";
@@ -59,7 +60,6 @@ import { connectionIdOf, keys, useAllListedNodes, useHealth, useListing } from "
 import { useDebounced } from "../lib/use-debounced";
 import { JobsTray } from "./jobs-tray";
 import { jobOutcome, useJobs, withTableCheck, type JobMeta } from "./use-jobs";
-import { ThemeSync } from "./theme";
 import { DetailPanel } from "./detail-panel";
 import { DataPreviewDialog } from "./data-preview-dialog";
 import { QuickLook } from "./quick-look";
@@ -73,33 +73,34 @@ import { ZipDialog, type ZipRequest } from "./zip-dialog";
 import { SharedLinksView } from "./shared-links-view";
 import { FileGrid } from "./file-grid";
 import { FileTable } from "./file-table";
-import { Sidebar, type ConnectionHealth, type FolderTreeModel } from "./sidebar";
+import { ActionMenu } from "./action-menu";
+import { ItemActions } from "./item-actions";
+import { ListingControls } from "./listing-controls";
+import { PersonalCloudDialog, HomeCloudIcon } from "./personal-cloud";
+import { Sidebar, type FolderTreeModel } from "./sidebar";
 import { Wordmark } from "./wordmark";
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
-  BellIcon,
-  BucketIcon,
   CheckIcon,
   ChevronRight,
-  ClockIcon,
-  CloseIcon,
+  ChevronDown,
+  MoreIcon,
+  DownloadIcon,
   FolderIcon,
+  CloseIcon,
   ChartIcon,
   XrayIcon,
-  GridIcon,
   HistoryIcon,
   InfoIcon,
-  LinkIcon,
   LockIcon,
-  ListIcon,
   MenuIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
+  ShareIcon,
   CompareIcon,
   NoteIcon,
-  PinIcon,
   PulseIcon,
   SqlIcon,
   StarIcon,
@@ -156,13 +157,6 @@ function parseLocation(search: string): Location | null {
 /** Stands in for "no bucket" so the view model never branches on undefined. */
 const NO_BUCKET: Bucket = { id: "", name: "", title: "", region: "", nodes: [], remote: { connectionId: "" } };
 
-const SCOPE_ICONS = {
-  starred: StarIcon,
-  team: PinIcon,
-  recent: ClockIcon,
-  shared: LinkIcon,
-} as const;
-
 type Dialog =
   | { kind: "rename"; node: StorageNode }
   | { kind: "move" | "copy"; nodes: StorageNode[] }
@@ -217,8 +211,8 @@ async function pickedFromDrop(transfer: DataTransfer): Promise<PickedFile[]> {
 
 const hasFiles = (event: React.DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
 
-const BULK_BUTTON =
-  "spring rounded-full border border-line-strong bg-surface-raised px-3 py-1.5 text-[12.5px] font-semibold text-ink transition hover:bg-surface-sunken active:scale-[0.97]";
+const NAV_BUTTON =
+  "flex size-8 items-center justify-center rounded-lg text-ink-muted transition hover:bg-surface-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-35";
 
 /** Fetches the next page when it scrolls into view; a button for keyboards and slow scrollers. */
 function LoadMore({ onLoad }: { onLoad: () => void }) {
@@ -309,22 +303,18 @@ function UploadTray({
 /** How often a live folder re-lists. */
 const LIVE_INTERVAL_MS = 5_000;
 
-/** The smaller toolbar buttons: tools for the open folder. */
-const TOOL_BUTTON =
-  "material spring inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-[13px] font-semibold text-ink shadow-card transition hover:bg-surface-raised active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent-soft";
-
 /** The confirm button after a table warning reads "<verb> anyway". */
 const TABLE_VERBS: Record<OperationRequest["op"], string> = { delete: "Delete", move: "Move", copy: "Copy", rename: "Rename", metadata: "Update" };
 
 /** `notice`: a server-wide warning shown above everything (a jvinu Home with no domain). */
-export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?: string | null }) {
+export function StorageExplorer({ user, home, notice }: { user: SignedInUser; home: boolean; notice?: string | null }) {
   const [scope, setScope] = useState<Scope>("bucket");
   const [bucketId, setBucketId] = useState("");
   const [path, setPath] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ViewMode>("list");
   const [filter, setFilter] = useState<QuickFilter>("all");
-  const [bellOpen, setBellOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
   const [sort, setSort] = useState<SortState>({ key: "name", dir: "asc" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** Stars, shared links and recent files, saved per user on the server. */
@@ -351,7 +341,6 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   /** Last listing call per connection: did it answer, and how fast. */
   const health = useHealth();
-  const [openProviders, setOpenProviders] = useState<ProviderId[]>([]);
   const [addProviderOpen, setAddProviderOpen] = useState(false);
   /** Bulk selection (checkboxes) — separate from the single object in the inspector. */
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
@@ -505,6 +494,8 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
   const [shownNode, setShownNode] = useState<StorageNode | null>(selectedNode);
   if (selectedNode && selectedNode !== shownNode) setShownNode(selectedNode);
   const starredCount = starred.size;
+  /** The folder being shown, for its star. A connection's top isn't a folder that can be starred. */
+  const currentFolder = scope === "bucket" && hasBucket && path.length && !searching ? folderNode(bucket.id, `${path.join("/")}/`) : null;
   // Share links this app serves: the sidebar counts the ones that still work.
   const sharesQuery = useQuery({ queryKey: keys.shares, queryFn: api.shares, staleTime: 60_000 });
   const sharedCount = sharesQuery.data?.filter((link) => link.state === "active").length ?? 0;
@@ -656,7 +647,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
     void queryClient.resetQueries({ queryKey: keys.listing(bucket.id, prefixOf(path)) });
   }
 
-  // Saved connections come back from the encrypted cookie on every visit.
+  // Restore the last location once the saved connections load.
   const restoreConnections = useEffectEvent((list: RemoteConnection[]) => {
     if (!list.length) return;
     const fromUrl = parseLocation(window.location.search);
@@ -668,8 +659,6 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
         : list.some((connection) => bucketIdFor(connection) === fromUrl.bucketId)
           ? fromUrl
           : home;
-    const owner = list.find((connection) => bucketIdFor(connection) === location.bucketId) ?? list[0];
-    setOpenProviders((open) => [owner.id, ...open]);
     navigate(location, "replace");
   });
 
@@ -722,11 +711,11 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
 
   // Reads the latest state on every key press without re-binding the listener.
   const onWindowKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (addProviderOpen || dialog || quickLookId || dataPreview || tableFor || tablePrompt || sqlStart !== null || compareOpen) return;
+    if (cloudOpen || addProviderOpen || dialog || quickLookId || dataPreview || tableFor || tablePrompt || sqlStart !== null || compareOpen) return;
     const target = event.target as HTMLElement | null;
     const typing =
       !!target &&
-      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
 
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -816,10 +805,11 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
   function applyLocation(location: Location) {
     setChecked(new Set());
     checkAnchor.current = null;
-    if (location.scope === "bucket" && location.bucketId) {
+    // Reveal the ancestors, leaving the current folder collapsed unless opened explicitly.
+    if (location.scope === "bucket" && location.bucketId && location.path.length) {
       setExpanded((current) => {
         const next = new Set(current);
-        for (let depth = 0; depth <= location.path.length; depth++) {
+        for (let depth = 0; depth < location.path.length; depth++) {
           next.add(`${location.bucketId}|${prefixOf(location.path.slice(0, depth))}`);
         }
         return next;
@@ -1052,12 +1042,6 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
     }
   }
 
-  function toggleProvider(id: ProviderId) {
-    setOpenProviders((open) =>
-      open.includes(id) ? open.filter((item) => item !== id) : [...open, id],
-    );
-  }
-
   /** Throws with a readable message; the dialog shows it and stays open. */
   async function connectProvider(values: ConnectValues) {
     // The dialog already speaks the server's field names for the chosen cloud.
@@ -1070,7 +1054,6 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
       encryptNames: encryptNames !== "false",
     });
     setConnections((current) => [...current, connection]);
-    setOpenProviders((open) => [...open, connection.id]);
     setAddProviderOpen(false);
     // From the empty "nothing connected" screen there's nothing worth going Back to.
     openBucket(bucketIdFor(connection), hasBucket ? "push" : "replace");
@@ -1094,7 +1077,6 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
         setConnections((current) => current.filter((connection) => connection.id !== id));
         queryClient.removeQueries({ queryKey: keys.bucketListings(bucketIdFor(target as unknown as RemoteConnection)) });
         queryClient.removeQueries({ queryKey: keys.connectionSearches(id) });
-        setOpenProviders((open) => open.filter((openId) => openId !== id));
         leaveIfShowing(target, remaining);
         setToast(`${target.name} disconnected — its keys were removed from this browser`);
       })
@@ -1161,13 +1143,14 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
     setZipFor({ connection: owner, request: { items, base, name: single ?? folderName } });
   }
 
-  /** A shared file, shown in its folder. */
+  /** A shared file or folder, shown where it is. */
   function revealLink(link: ShareLink) {
     const target = bucketIdByConnection.get(link.connectionId);
     if (!target) {
-      setToast("That file's connection has been removed");
+      setToast("That link's connection has been removed");
       return;
     }
+    if (link.key.endsWith("/")) return openLocation(folderNode(target, link.key));
     openLocation(fileNode(target, { key: link.key, size: link.size ?? 0, lastModified: null, etag: null, storageClass: null }));
   }
 
@@ -1286,24 +1269,33 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
         .catch((error: Error) => setToast(`Couldn't create the folder — ${error.message}`));
   }
 
-  const connectionHealth: ConnectionHealth | null = (() => {
-    const measured = activeConnection ? health[activeConnection.id] : undefined;
-    if (!activeConnection || !measured) return null;
-    return {
-      name: activeConnection.name,
-      target: targetOf(activeConnection),
-      ...measured,
-    };
-  })();
+  const connectionHealth = activeConnection ? health[activeConnection.id] : undefined;
+  const bucketTitle = activeConnection?.managed ? activeConnection.name : bucket.title;
+  const heading = scope !== "bucket" ? SCOPE_LABELS[scope] : searching ? bucketTitle : path.at(-1) ?? bucketTitle;
 
-  const scopeIcon = scope === "bucket" ? null : SCOPE_ICONS[scope];
-  const heading = scope === "bucket" ? bucket.title : SCOPE_LABELS[scope];
+  function startSql() {
+    const warning = currentTable
+      ? `-- This folder is a ${LAKE_LABELS[currentTable.format]}: its data files include older versions of the table,\n-- so totals here may not match what Spark or Databricks report.\n`
+      : "";
+    setSqlStart(warning + starterQuery(tablePrefix, nodes));
+  }
 
-  const sidebar = (
+  const navigationButton = (
+    <button
+      type="button"
+      onClick={() => setNavOpen(true)}
+      aria-label="Open navigation"
+      className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-sunken lg:hidden"
+    >
+      <MenuIcon size={18} />
+    </button>
+  );
+
+  const sidebar = providers.length > 0 && (
     <Sidebar
+      home={home}
+      onPersonalCloud={() => setCloudOpen(true)}
       providers={providers}
-      openProviders={openProviders}
-      onToggleProvider={toggleProvider}
       onAddProvider={() => setAddProviderOpen(true)}
       onDeleteProvider={deleteProvider}
       scope={scope}
@@ -1330,11 +1322,24 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
         </p>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-      <ThemeSync />
-      <div className="hidden lg:block">{sidebar}</div>
+      {cloudOpen ? (
+        <PersonalCloudDialog
+          home={home}
+          admin={user.role === "admin"}
+          locations={connections
+            .filter((connection) => connection.managed && connection.presetId === "garage" && ["photos", "documents"].includes(connection.bucket))
+            .map((connection) => ({ id: bucketIdFor(connection), name: connection.name }))}
+          onOpen={(id) => {
+            setFilter("all");
+            openBucket(id);
+          }}
+          onClose={() => setCloudOpen(false)}
+        />
+      ) : null}
+      {sidebar && <div className="hidden lg:block">{sidebar}</div>}
 
       {/* Mobile navigation drawer */}
-      {navOpen ? (
+      {navOpen && sidebar ? (
         <div className="fixed inset-0 z-40 lg:hidden">
           <button
             type="button"
@@ -1347,7 +1352,9 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
       ) : null}
 
       <main
-        className="relative flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 sm:px-6"
+        className={`workspace relative flex min-w-0 flex-1 flex-col gap-3 bg-surface-raised sm:gap-5 ${
+          sidebar ? "px-3 py-4 sm:px-6 sm:py-5 lg:my-3 lg:mr-3 lg:rounded-[26px] lg:shadow-[0_6px_32px_rgb(var(--shadow-color)/0.08)] lg:ring-1 lg:ring-white/40 lg:dark:ring-white/10" : ""
+        }`}
         onDragEnter={(event) => {
           if (!hasFiles(event) || !canDrop) return;
           event.preventDefault();
@@ -1379,7 +1386,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
             return;
           }
           void pickedFromDrop(event.dataTransfer).then(handleUpload, () =>
-            setToast("Couldn't read what was dropped — try the Upload buttons"),
+            setToast("Couldn't read what was dropped — use Upload or its folder menu"),
           );
         }}
       >
@@ -1400,242 +1407,272 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
             <span className="sr-only">Loading saved connections…</span>
           </div>
         ) : providers.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 text-center">
-            <Wordmark withTagline className="text-[34px] text-ink" />
-            <div>
-              <p className="text-[16px] font-semibold text-ink">No storage connected</p>
-              <p className="mx-auto mt-1 max-w-[42ch] text-[13.5px] leading-relaxed text-ink-muted">
-                Connect an Amazon S3 bucket — or a local emulator such as Floci, LocalStack or
-                MinIO — to start browsing.
-              </p>
+          <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div aria-hidden="true" className="lake-view absolute inset-x-0 bottom-0 -z-10 h-[55%] [mask-image:linear-gradient(transparent,black_52%)]" />
+            <header className="flex items-center justify-between gap-4 px-5 pt-4 sm:px-10 sm:pt-6">
+              <Wordmark className="text-2xl sm:text-[28px]" />
+              <AccountMenu inHeader user={user} onSignOut={signOut} />
+            </header>
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-6 overflow-y-auto px-4 pt-6 pb-[33dvh] text-center">
+              <div>
+                <h1 className="text-balance font-display text-2xl font-semibold tracking-[-0.04em] text-ink sm:text-[32px]">
+                  {home ? "Your personal cloud" : "Add your storage"}
+                </h1>
+                <p className="mx-auto mt-3 max-w-[42ch] text-[15px] leading-relaxed text-ink-muted">
+                  {home ? "Photos and Documents will appear when Home storage is ready." : user.role === "admin"
+                    ? "Connect an existing bucket or drive, or use your own server as a personal cloud."
+                    : "Ask an admin of this server to connect storage."}
+                </p>
+              </div>
+              <div className="flex flex-col justify-center gap-3 sm:flex-row">
+                {user.role === "admin" ? (
+                  <button
+                    type="button"
+                    onClick={() => setAddProviderOpen(true)}
+                    className="primary-action inline-flex items-center justify-center gap-2 rounded-2xl bg-action px-5 py-3 text-sm font-semibold text-on-action transition hover:bg-action-hover"
+                  >
+                    <PlusIcon /> Connect provider
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setCloudOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl border border-line bg-surface-raised px-5 py-3 text-sm font-semibold text-accent-strong shadow-card transition hover:bg-canvas"
+                >
+                  <HomeCloudIcon size={19} /> {home ? "View jvinu Home" : "Set up personal cloud"}
+                </button>
+              </div>
             </div>
-            {user.role === "admin" ? (
-            <button
-              type="button"
-              onClick={() => setAddProviderOpen(true)}
-              className="spring inline-flex items-center gap-2 rounded-full bg-accent-fill px-4 py-2 text-[14px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.97]"
-            >
-              <PlusIcon size={17} />
-              Connect provider
-            </button>
-            ) : (
-              <p className="text-[13px] text-ink-muted">Ask an admin of this server to connect storage.</p>
-            )}
           </div>
         ) : (
           <>
-          {/* Search */}
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setNavOpen(true)}
-              aria-label="Open navigation"
-              className="material flex size-10 shrink-0 items-center justify-center rounded-full border border-line text-ink-muted shadow-card lg:hidden"
-            >
-              <MenuIcon size={18} />
-            </button>
-
-            <div className="relative flex min-w-0 flex-1 items-center">
-              <SearchIcon
-                size={16}
-                className="pointer-events-none absolute left-3.5 z-10 text-ink-faint"
-              />
+          <div className="flex h-10 shrink-0 items-center gap-1 sm:gap-3">
+            {navigationButton}
+            <div className="relative flex min-w-0 flex-1 items-center sm:max-w-[480px] max-sm:focus-within:absolute max-sm:focus-within:inset-x-3 max-sm:focus-within:rounded-xl max-sm:focus-within:z-20 max-sm:focus-within:bg-surface-raised">
+              <SearchIcon size={17} className="pointer-events-none absolute left-2 text-ink-faint sm:left-3.5" />
               <input
                 ref={searchRef}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
                   setSelectedId(null);
+                  onCheckAll(false);
                 }}
                 type="search"
-                placeholder={
-                  scope === "bucket"
-                    ? "Search this bucket — name, prefix, or type…"
-                    : `Search ${SCOPE_LABELS[scope].toLowerCase()} by name…`
-                }
-                aria-label={
-                  scope === "bucket"
-                    ? `Search ${bucket.name} by name, prefix, or type`
-                    : `Search ${SCOPE_LABELS[scope].toLowerCase()} by name`
-                }
-                className="material h-10 w-full rounded-full border border-line pl-10 pr-16 text-[14px] text-ink shadow-card outline-none transition placeholder:text-ink-faint focus:border-accent focus:ring-[3px] focus:ring-accent-ring"
+                placeholder="Search"
+                aria-label={scope === "bucket" ? `Search ${bucket.name} by name, prefix, or type` : `Search ${SCOPE_LABELS[scope].toLowerCase()} by name`}
+                className="h-10 w-full rounded-2xl border border-line bg-surface-raised/70 pl-8 dark:bg-canvas/55 pr-8 text-sm text-ink outline-none transition placeholder:text-ink-faint placeholder-shown:pr-1 focus:border-accent focus:ring-2 focus:ring-accent-ring sm:pl-10 sm:placeholder-shown:pr-14 [&::-webkit-search-cancel-button]:hidden"
               />
               {query ? (
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    onCheckAll(false);
+                  }}
                   aria-label="Clear search"
-                  className="absolute right-2 flex size-7 items-center justify-center rounded-full text-ink-faint transition hover:bg-surface-sunken hover:text-ink"
+                  className="absolute right-1 flex size-7 items-center justify-center rounded-full text-ink-faint hover:bg-surface-sunken hover:text-ink"
                 >
                   <CloseIcon size={16} />
                 </button>
               ) : (
-                <kbd className="pointer-events-none absolute right-2.5 hidden rounded-md border border-line bg-surface-sunken px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-faint sm:block">
+                <kbd className="pointer-events-none absolute right-3 hidden font-sans text-xs font-medium text-ink-faint sm:block">
                   {modifier}K
                 </kbd>
               )}
             </div>
 
-            {connectionHealth ? (
-              <span
-                className="hidden shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface-raised/60 px-2.5 py-1 text-[12px] font-medium text-ink-muted md:flex"
-                title={connectionHealth.message ?? `Last listing answered in ${connectionHealth.ms} ms`}
-              >
-                <span className="relative flex size-2" aria-hidden="true">
-                  {connectionHealth.ok ? <span className="pulse-dot absolute inset-0 rounded-full bg-success/50" /> : null}
-                  <span className={`relative size-2 rounded-full ${connectionHealth.ok ? "bg-success" : "bg-danger"}`} />
-                </span>
-                <span className="tnum">
-                  {connectionHealth.ok ? `${connectionHealth.target} · ${connectionHealth.ms} ms` : "Unreachable"}
-                </span>
-              </span>
+            {scope === "bucket" && hasBucket && activeConnection ? (
+              <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-3">
+                <ActionMenu
+                  label="Tools"
+                  trigger={<><span className="hidden sm:inline">Tools</span><ChevronDown size={14} className="hidden sm:block" /><MoreIcon size={18} className="sm:hidden" /></>}
+                  className="flex h-9 items-center gap-1.5 rounded-xl px-2 text-[13.5px] font-medium text-ink hover:bg-surface-sunken aria-expanded:bg-surface-sunken sm:px-3"
+                  actions={[
+                    { label: "Analytics", icon: <ChartIcon />, title: "Size, cost and usage", run: () => setAnalyticsOpen(true) },
+                    { label: "X-Ray", icon: <XrayIcon />, title: "Find waste, public files and leaked secrets", run: () => setXrayOpen(true) },
+                    { label: "Query with SQL", icon: <SqlIcon />, run: startSql },
+                    { label: "Compare folders", icon: <CompareIcon />, run: () => setCompareOpen(true) },
+                    { label: live ? "Stop watching" : "Watch live", icon: <PulseIcon />, separate: true, title: "Refresh this folder every five seconds", run: () => setLive(!live) },
+                    { label: "Folder note", icon: <NoteIcon />, run: () => {
+                      setQuery("");
+                      setNoteEditingFor(folderId);
+                    } },
+                    { label: "History", icon: <HistoryIcon />, run: () => setHistoryOpen(true) },
+                  ]}
+                />
+                {!readOnly ? (
+                  <div className="primary-action flex items-center rounded-2xl bg-action text-on-action">
+                    <input
+                      ref={uploadRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(event) => {
+                        if (event.target.files) handleUpload(pickedFromList(event.target.files));
+                        event.target.value = "";
+                      }}
+                    />
+                    <input
+                      ref={folderUploadRef}
+                      type="file"
+                      className="hidden"
+                      {...{ webkitdirectory: "" }}
+                      onChange={(event) => {
+                        if (event.target.files) handleUpload(pickedFromList(event.target.files));
+                        event.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => uploadRef.current?.click()}
+                      disabled={diskFull}
+                      title={diskFull ? "Storage is full" : "Upload files"}
+                      className="flex h-10 items-center gap-1.5 rounded-l-2xl pl-4 pr-3 text-[13.5px] font-semibold transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <UploadIcon size={16} className="hidden sm:block" />
+                      Upload
+                    </button>
+                    <span className="h-4 w-px bg-on-action/30" />
+                    <ActionMenu
+                      label="Upload folder or create a folder"
+                      trigger={<ChevronDown size={15} />}
+                      className="flex h-10 w-9 items-center justify-center rounded-r-2xl pr-1 transition-colors hover:bg-white/15 aria-expanded:bg-white/20"
+                      actions={[
+                        { label: "Upload folder", icon: <UploadIcon />, disabled: diskFull, run: () => folderUploadRef.current?.click() },
+                        { label: "New folder", icon: <PlusIcon />, run: () => {
+                          setQuery("");
+                          setFilter("all");
+                          setCreatingFolder(true);
+                        } },
+                      ]}
+                    />
+                  </div>
+                ) : null}
+              </div>
             ) : null}
+          </div>
 
-            <div // NOSONAR: catches Escape bubbling up from the menu inside, so it doesn't also clear the selection
-              className="relative"
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || !bellOpen) return;
-                event.stopPropagation();
-                setBellOpen(false);
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setBellOpen((open) => !open)}
-                onBlur={(event) => {
-                  if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) setBellOpen(false);
-                }}
-                aria-label="Notifications"
-                aria-expanded={bellOpen}
-                className="material spring flex size-10 shrink-0 items-center justify-center rounded-full border border-line text-ink-muted shadow-card transition hover:text-ink active:scale-[0.95]"
-              >
-                <BellIcon size={17} />
-              </button>
-              {bellOpen ? (
-                <div className="material-thick absolute right-0 top-[calc(100%+0.5rem)] z-30 w-64 rounded-xl border border-line p-4 text-center shadow-pop">
-                  <p className="text-[13px] font-semibold text-ink">You&rsquo;re all caught up</p>
-                  <p className="mt-0.5 text-[12px] text-ink-muted">No new notifications.</p>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="flex min-w-0 max-w-full flex-auto items-center gap-2 sm:basis-40">
+              {navTop > 0 || (scope === "bucket" && path.length > 0) ? (
+                <div className="flex shrink-0 items-center" role="group" aria-label="History">
+                  {navTop > 0 ? (
+                    <>
+                      <button type="button" onClick={() => window.history.back()} disabled={navIndex === 0} title="Back" aria-label="Back" className={NAV_BUTTON}>
+                        <ArrowLeftIcon />
+                      </button>
+                      <button type="button" onClick={() => window.history.forward()} disabled={navIndex >= navTop} title="Forward" aria-label="Forward" className={NAV_BUTTON}>
+                        <ArrowLeftIcon className="rotate-180" />
+                      </button>
+                    </>
+                  ) : null}
+                  {scope === "bucket" && path.length ? (
+                    <button type="button" onClick={goUp} aria-label="Up to the enclosing folder" title="Up to the enclosing folder" className={NAV_BUTTON}>
+                      <ArrowUpIcon />
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
-            </div>
-          </div>
-
-          {/* Path bar + title */}
-          <div className="pt-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="History">
-                {(
-                  [
-                    { label: "Back", icon: <ArrowLeftIcon size={14} />, enabled: navIndex > 0, run: () => window.history.back() },
-                    {
-                      label: "Forward",
-                      icon: <ArrowLeftIcon size={14} className="rotate-180" />,
-                      enabled: navIndex < navTop,
-                      run: () => window.history.forward(),
-                    },
-                    {
-                      label: `Up to the enclosing folder (${modifier.trim() === "⌘" ? "⌘↑" : "Alt+↑"})`,
-                      icon: <ArrowUpIcon size={14} />,
-                      enabled: scope === "bucket" && path.length > 0,
-                      run: goUp,
-                    },
-                  ] as const
-                ).map((control) => (
-                  <button
-                    key={control.label}
-                    type="button"
-                    onClick={control.run}
-                    disabled={!control.enabled}
-                    aria-label={control.label}
-                    title={control.label}
-                    className="spring flex size-7 items-center justify-center rounded-full text-ink-muted transition hover:bg-surface-sunken hover:text-ink active:scale-[0.92] disabled:pointer-events-none disabled:opacity-35"
-                  >
-                    {control.icon}
-                  </button>
-                ))}
-              </div>
               <div className="min-w-0 flex-1">
-              {scope === "bucket" && searching ? (
-                <p className="text-[13px] text-ink-muted" aria-live="polite">
-                  {!foundHere
-                    ? "Searching all of"
-                    : "error" in foundHere
-                      ? `Search failed (${foundHere.error}) — showing matches in opened folders of`
-                      : foundHere.total > foundHere.nodes.filter((node) => node.kind === "file").length
-                        ? `First ${foundHere.nodes.filter((node) => node.kind === "file").length.toLocaleString("en-US")} of ${foundHere.total.toLocaleString("en-US")} matching files in`
-                        : `${foundHere.total.toLocaleString("en-US")} matching file${foundHere.total === 1 ? "" : "s"} in`}{" "}
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    className="font-medium text-accent-strong hover:underline hover:underline-offset-2"
-                  >
-                    {bucket.name}
-                  </button>
-                  {foundHere && "truncated" in foundHere && foundHere.truncated ? " — the first 100,000 objects were searched." : "."}
-                </p>
-              ) : scope === "bucket" ? (
-                <nav aria-label="Breadcrumb" className="-ml-2 flex flex-wrap items-center text-[13px]">
-                  <button
-                    type="button"
-                    onClick={() => goTo([])}
-                    className={`spring flex items-center gap-1.5 rounded-md px-2 py-1.5 transition hover:bg-surface-sunken ${
-                      path.length ? "text-ink-muted" : "font-semibold text-ink"
-                    }`}
-                  >
-                    <FolderIcon size={15} className="text-accent" />
-                    {bucket.name}
-                  </button>
-                  {path.map((segment, index) => (
-                    <span key={`${segment}-${index}`} className="flex items-center">
-                      <ChevronRight size={13} className="text-ink-faint" />
-                      <button
-                        type="button"
-                        onClick={() => goTo(path.slice(0, index + 1))}
-                        className={`spring rounded-md px-2 py-1.5 transition hover:bg-surface-sunken ${
-                          index === path.length - 1 ? "font-semibold text-ink" : "text-ink-muted"
-                        }`}
-                      >
-                        {segment}
-                      </button>
+                {scope === "bucket" && path.length && !searching ? (
+                  <nav aria-label="Breadcrumb" className="scroll-quiet mb-0.5 flex items-center gap-1 overflow-x-auto text-xs text-ink-muted">
+                    {[bucketTitle, ...path.slice(0, -1)].map((segment, index) => (
+                      <span key={index} className="flex shrink-0 items-center gap-1">
+                        <button type="button" onClick={() => goTo(path.slice(0, index))} className="max-w-44 truncate rounded-md py-1 hover:text-ink" title={segment}>
+                          {segment}
+                        </button>
+                        <ChevronRight size={12} />
+                      </span>
+                    ))}
+                  </nav>
+                ) : null}
+                <div className="flex items-center gap-2">
+                  <h1 className="truncate font-display text-[23px] font-semibold leading-tight tracking-[-0.035em] text-ink sm:text-[26px]" title={heading}>
+                    {heading}
+                  </h1>
+                  {currentFolder ? (
+                    <button
+                      type="button"
+                      onClick={() => saveItem("star", currentFolder, !starred.has(currentFolder.id))}
+                      aria-label={`Star ${currentFolder.name}`}
+                      aria-pressed={starred.has(currentFolder.id)}
+                      title={starred.has(currentFolder.id) ? "Remove from starred" : "Add to starred"}
+                      className={`flex size-9 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface-sunken ${
+                        starred.has(currentFolder.id) ? "text-warning" : "text-ink-faint hover:text-ink"
+                      }`}
+                    >
+                      <StarIcon size={18} fill={starred.has(currentFolder.id) ? "currentColor" : "none"} />
+                    </button>
+                  ) : null}
+                  {currentFolder ? (
+                    <button
+                      type="button"
+                      onClick={() => setShareFor(currentFolder)}
+                      aria-haspopup="dialog"
+                      aria-label={`Share ${currentFolder.name}`}
+                      title="Share this folder"
+                      className="-ml-2 flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-faint transition hover:bg-surface-sunken hover:text-ink"
+                    >
+                      <ShareIcon size={18} />
+                    </button>
+                  ) : null}
+                  {scope === "bucket" && readOnly ? (
+                    <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-ink-muted">
+                      <LockIcon size={13} /> Read-only
                     </span>
-                  ))}
-                </nav>
-              ) : (
-                <p className="text-[13px] text-ink-muted">
-                  {scope === "recent"
-                    ? "Files you opened or uploaded, newest first."
-                    : scope === "starred"
-                      ? "Objects you pinned for quick access."
-                      : scope === "team"
-                        ? "Pinned for everyone on this server — the files and folders your team keeps coming back to."
-                      : "Links you've shared: how often each was downloaded, and a way to turn it off."}
-                </p>
-              )}
+                  ) : null}
+                  {scope === "bucket" && live ? (
+                    <button
+                      type="button"
+                      onClick={() => setLive(false)}
+                      title="Stop watching this folder"
+                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-success-soft px-2 py-1 text-xs font-medium text-success-ink"
+                    >
+                      <span className="live-dot size-1.5 rounded-full bg-success" />
+                      Live{freshIds.size ? ` · ${freshIds.size} new` : ""}
+                      <CloseIcon size={12} />
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </div>
-
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <h1 className="flex min-w-0 items-center gap-2.5 text-[26px] font-bold leading-tight tracking-[-0.022em] text-ink">
-                {scopeIcon ? (
-                  <span className="text-accent">{scopeIcon({ size: 24 })}</span>
-                ) : (
-                  <BucketIcon size={24} className="shrink-0 text-accent" />
-                )}
-                <span className="truncate">{heading}</span>
-              </h1>
-              {scope === "bucket" && activeConnection ? (
-                <span className="rounded-full bg-surface-sunken px-2.5 py-1 text-[12px] font-medium text-ink-muted">
-                  {targetOf(activeConnection)}
-                </span>
-              ) : null}
-              {scope === "bucket" && readOnly ? (
-                <span className="flex items-center gap-1 rounded-full bg-warning/15 px-2.5 py-1 text-[12px] font-semibold text-ink">
-                  <LockIcon size={12} />
-                  Read-only
-                </span>
-              ) : null}
-            </div>
+            {scope !== "shared" ? (
+              <ListingControls
+                filter={filter}
+                onFilter={(next) => {
+                  setFilter(next);
+                  setSelectedId(null);
+                  onCheckAll(false);
+                }}
+                view={view}
+                onView={setView}
+                sort={sort}
+                onSort={scope === "recent" ? undefined : setSort}
+                onRefresh={scope === "bucket" ? refreshListing : undefined}
+                loading={listingLoading}
+              />
+            ) : null}
           </div>
+          {scope === "bucket" && searching ? (
+            <p className="text-[13px] text-ink-muted" aria-live="polite">
+              {!foundHere
+                ? "Searching all of"
+                : "error" in foundHere
+                  ? `Search failed (${foundHere.error}) — showing matches in opened folders of`
+                  : foundHere.total > foundHere.nodes.filter((node) => node.kind === "file").length
+                    ? `First ${foundHere.nodes.filter((node) => node.kind === "file").length.toLocaleString("en-US")} of ${foundHere.total.toLocaleString("en-US")} matching files in`
+                    : `${foundHere.total.toLocaleString("en-US")} matching file${foundHere.total === 1 ? "" : "s"} in`}{" "}
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                className="font-medium text-accent-strong hover:underline hover:underline-offset-2"
+              >
+                {bucket.name}
+              </button>
+              {foundHere && "truncated" in foundHere && foundHere.truncated ? " — the first 100,000 objects were searched." : "."}
+            </p>
+          ) : null}
 
           {scope === "bucket" && activeDisk && activeDisk.level !== "ok" ? (
             <div
@@ -1657,289 +1694,18 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
             </div>
           ) : null}
 
-          {/* Toolbar */}
-          {scope === "shared" ? null : (
-          <div className="flex flex-wrap items-center gap-2">
-            {scope === "bucket" && !readOnly ? (
-              <>
-                <input
-                  ref={uploadRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  onChange={(event) => {
-                    if (event.target.files) handleUpload(pickedFromList(event.target.files));
-                    event.target.value = "";
-                  }}
-                />
-                <input
-                  ref={folderUploadRef}
-                  type="file"
-                  className="hidden"
-                  // Not in React's types yet; every current browser supports picking a folder.
-                  {...{ webkitdirectory: "" }}
-                  onChange={(event) => {
-                    if (event.target.files) handleUpload(pickedFromList(event.target.files));
-                    event.target.value = "";
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => uploadRef.current?.click()}
-                  disabled={diskFull}
-                  title={diskFull ? "Storage is full" : undefined}
-                  className="spring inline-flex items-center gap-1.5 rounded-full bg-accent-fill px-4 py-2 text-[13.5px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100"
-                >
-                  <UploadIcon size={15} />
-                  Upload
-                </button>
-                <button
-                  type="button"
-                  onClick={() => folderUploadRef.current?.click()}
-                  disabled={diskFull}
-                  title="Upload a whole folder, keeping its subfolders"
-                  className="material spring inline-flex items-center gap-1.5 rounded-full border border-line-strong px-4 py-2 text-[13.5px] font-semibold text-ink shadow-card transition hover:bg-surface-raised active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <FolderIcon size={15} />
-                  Upload Folder
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    // A folder made under an active search would be filtered out of view.
-                    setQuery("");
-                    setCreatingFolder(true);
-                  }}
-                  className="material spring inline-flex items-center gap-1.5 rounded-full border border-line-strong px-4 py-2 text-[13.5px] font-semibold text-ink shadow-card transition hover:bg-surface-raised active:scale-[0.97]"
-                >
-                  <PlusIcon size={15} />
-                  New Folder
-                </button>
-              </>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && activeConnection ? (
-              <button
-                type="button"
-                onClick={() => setAnalyticsOpen(true)}
-                title="Size, cost per month and what's taking space"
-                className={`material spring ${view === "grid" ? "" : "ml-auto "}inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-[13px] font-semibold text-ink shadow-card transition hover:bg-surface-raised active:scale-[0.97]`}
-              >
-                <ChartIcon size={15} className="text-accent-strong" />
-                Analytics
+          {checkedNodes.length ? (
+            <div role="group" aria-label="Selected items" className="flex flex-wrap items-center gap-1 rounded-xl bg-accent-soft px-2 py-1 text-[13px]">
+              <span className="tnum mr-auto px-1 font-semibold text-ink">{checkedNodes.length} selected</span>
+              <button type="button" onClick={() => openZip(checkedNodes)} aria-label="Download zip" title="Download zip" className="flex h-9 items-center gap-1.5 rounded-lg px-2 font-medium hover:bg-surface-sunken">
+                <DownloadIcon /><span className="hidden sm:inline">Download zip</span>
               </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && activeConnection ? (
-              <button
-                type="button"
-                onClick={() => setXrayOpen(true)}
-                title="Hidden waste, public files and leaked secrets"
-                className="material spring inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-[13px] font-semibold text-ink shadow-card transition hover:bg-surface-raised active:scale-[0.97]"
-              >
-                <XrayIcon size={15} className="text-accent-strong" />
-                X-Ray
-              </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && hasBucket ? (
-              <button
-                type="button"
-                onClick={() => setLive((value) => !value)}
-                aria-pressed={live}
-                title={live ? "Stop watching this folder" : "Watch this folder: it re-lists every 5 seconds and marks new files"}
-                className={TOOL_BUTTON}
-              >
-                {live ? <span className="live-dot size-2 rounded-full bg-success" aria-hidden="true" /> : <PulseIcon size={15} className="text-accent-strong" />}
-                {live ? `Live${freshIds.size ? ` · ${freshIds.size} new` : ""}` : "Live"}
-              </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && activeConnection ? (
-              <button
-                type="button"
-                onClick={() =>
-                  setSqlStart(
-                    (currentTable
-                      ? `-- This folder is a ${LAKE_LABELS[currentTable.format]}: its data files include older versions of the table,\n-- so totals here may not match what Spark or Databricks report.\n`
-                      : "") + starterQuery(tablePrefix, nodes),
-                  )
-                }
-                title="Query files in this bucket with SQL"
-                className={TOOL_BUTTON}
-              >
-                <SqlIcon size={15} className="text-accent-strong" />
-                SQL
-              </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && activeConnection ? (
-              <button type="button" onClick={() => setCompareOpen(true)} title="Compare this folder with another — here or on another cloud" className={TOOL_BUTTON}>
-                <CompareIcon size={15} className="text-accent-strong" />
-                <span className="hidden lg:inline">Compare</span>
-              </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && hasBucket ? (
-              <button
-                type="button"
-                onClick={() => setNoteEditingFor(folderId)}
-                title="Leave a note on this folder for everyone who opens it"
-                className={TOOL_BUTTON}
-              >
-                <NoteIcon size={15} className="text-accent-strong" />
-                <span className="hidden lg:inline">Note</span>
-              </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" && activeConnection ? (
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(true)}
-                aria-label="History"
-                title="Who changed what here, and when"
-                className={TOOL_BUTTON}
-              >
-                <HistoryIcon size={15} className="text-accent-strong" />
-                <span className="hidden lg:inline">History</span>
-              </button>
-            ) : null}
-
-            {bucket.remote && scope === "bucket" ? (
-              <button
-                type="button"
-                onClick={refreshListing}
-                disabled={listingLoading}
-                aria-label="Refresh listing"
-                title="Refresh from S3"
-                className={`material spring ${view === "grid" || activeConnection ? "" : "ml-auto "}flex size-9 items-center justify-center rounded-full border border-line text-ink-muted shadow-card transition hover:text-ink active:scale-[0.95] disabled:opacity-50`}
-              >
-                <RefreshIcon size={15} className={listingLoading ? "animate-spin" : ""} />
-              </button>
-            ) : null}
-
-            {view === "grid" ? (
-              <label className="ml-auto flex items-center gap-2 text-[13px] text-ink-muted">
-                <span className="hidden sm:inline">Sort</span>
-                <select
-                  value={`${sort.key}:${sort.dir}`}
-                  onChange={(event) => {
-                    const [key, dir] = event.target.value.split(":") as [SortKey, "asc" | "desc"];
-                    setSort({ key, dir });
-                  }}
-                  className="material h-9 cursor-pointer rounded-full border border-line px-3 text-[13px] font-medium text-ink shadow-card outline-none focus:border-accent focus:ring-[3px] focus:ring-accent-ring"
-                >
-                  <option value="name:asc">Name A–Z</option>
-                  <option value="name:desc">Name Z–A</option>
-                  <option value="modified:desc">Newest first</option>
-                  <option value="modified:asc">Oldest first</option>
-                  <option value="size:desc">Largest first</option>
-                  <option value="size:asc">Smallest first</option>
-                  <option value="type:asc">Type</option>
-                </select>
-              </label>
-            ) : null}
-
-            <div className={`${view === "grid" || (bucket.remote && scope === "bucket") ? "" : "ml-auto "}flex items-center gap-0.5 rounded-lg bg-surface-sunken p-0.5`}>
-              {(
-                [
-                  ["grid", GridIcon, "Grid view"],
-                  ["list", ListIcon, "List view"],
-                ] as const
-              ).map(([mode, Icon, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setView(mode)}
-                  aria-label={label}
-                  aria-pressed={view === mode}
-                  className={`spring flex h-8 w-10 items-center justify-center rounded-md transition active:scale-[0.95] ${
-                    view === mode
-                      ? "bg-surface-raised text-accent shadow-card"
-                      : "text-ink-muted hover:text-ink"
-                  }`}
-                >
-                  <Icon size={16} />
-                </button>
-              ))}
-            </div>
-          </div>
-          )}
-
-          {checked.size ? (
-            <div
-              role="toolbar"
-              aria-label="Selected items"
-              className="material-thick flex flex-wrap items-center gap-2 rounded-2xl border border-accent-ring px-3 py-2 shadow-card"
-            >
-              <span className="tnum px-1 text-[13px] font-semibold text-ink">
-                {checkedNodes.length} selected
-              </span>
-              <span className="flex-1" />
-              <button type="button" onClick={() => openZip(checkedNodes)} className={BULK_BUTTON}>
-                Download zip
-              </button>
-              {readOnly ? (
-                <span className="text-[12.5px] text-ink-muted">Read-only — changes are turned off</span>
-              ) : (
-                <>
-                  <button type="button" onClick={() => openAction("copy", checkedNodes)} className={BULK_BUTTON}>
-                    Copy to…
-                  </button>
-                  <button type="button" onClick={() => openAction("move", checkedNodes)} className={BULK_BUTTON}>
-                    Move to…
-                  </button>
-                  {checkedNodes.length === 1 ? (
-                    <button type="button" onClick={() => openAction("rename", checkedNodes)} className={BULK_BUTTON}>
-                      Rename
-                    </button>
-                  ) : null}
-                  <button type="button" onClick={() => openAction("metadata", checkedNodes)} className={BULK_BUTTON}>
-                    Metadata…
-                  </button>
-                  <button type="button" onClick={() => openAction("delete", checkedNodes)} className={`${BULK_BUTTON} text-danger`}>
-                    Delete
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => onCheckAll(false)}
-                aria-label="Clear selection"
-                className="flex size-8 items-center justify-center rounded-full text-ink-faint transition hover:bg-surface-sunken hover:text-ink"
-              >
-                <CloseIcon size={15} />
+              {!readOnly ? <ItemActions single={checkedNodes.length === 1} onAction={(action) => openAction(action, checkedNodes)} /> : null}
+              <button type="button" onClick={() => onCheckAll(false)} aria-label="Clear selection" className={NAV_BUTTON}>
+                <CloseIcon />
               </button>
             </div>
           ) : null}
-
-          {/* Quick filters */}
-          {scope === "shared" ? null : (
-          <div role="radiogroup" aria-label="Filter objects" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5">
-            {QUICK_FILTERS.map((item) => {
-              const active = filter === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => {
-                    setFilter(item.id);
-                    setSelectedId(null);
-                  }}
-                  className={`spring shrink-0 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition active:scale-[0.95] ${
-                    active
-                      ? "border-transparent bg-ink text-canvas"
-                      : "border-line bg-surface-raised/60 text-ink-muted hover:bg-surface-raised hover:text-ink"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-          )}
 
           {currentTable && !searching ? (
             <LakeBanner table={currentTable} prefix={tablePrefix} onDetails={() => setTableFor(currentTable)} />
@@ -1964,7 +1730,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
           ) : null}
 
           {/* Listing */}
-          <section className="material flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line shadow-panel">
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {creatingFolder ? (
               <div className="flex items-center gap-3 border-b border-line bg-accent-soft px-5 py-3">
                 <FolderIcon size={18} className="shrink-0 text-accent" />
@@ -1986,7 +1752,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
                 <button
                   type="button"
                   onClick={commitFolder}
-                  className="spring inline-flex items-center gap-1.5 rounded-full bg-accent-fill px-3 py-1.5 text-[13px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.97]"
+                  className="spring inline-flex items-center gap-1.5 rounded-full bg-action px-3 py-1.5 text-[13px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.97]"
                 >
                   <CheckIcon size={14} />
                   Create
@@ -2051,7 +1817,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
                           : "This bucket is empty"}
                   </p>
                   <p className="max-w-[34ch] text-[13.5px] text-ink-muted">
-                    {searching
+                    {filter !== "all" ? "Choose another filter to see more files." : searching
                       ? "Try a different name, extension, or path fragment."
                       : scope === "starred"
                         ? "Star an object from any bucket and it will be collected here."
@@ -2059,7 +1825,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
                           ? "Pin a file or folder from its inspector and everyone here sees it."
                         : scope === "recent"
                           ? "Files you open or upload will show up here."
-                          : "Upload objects or create a folder to get started."}
+                          : readOnly ? "This connection is read-only." : "Use Upload to add files or its menu to create a folder."}
                   </p>
                   {filter !== "all" ? (
                     <button
@@ -2113,7 +1879,7 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
             </div>
 
             {scope === "shared" ? null : (
-            <footer className="flex items-center justify-between gap-4 border-t border-line bg-surface-sunken px-5 py-2">
+            <footer className="flex items-center justify-between gap-2 border-t border-line px-1 pt-2 lg:gap-4 lg:pt-3">
               <p className="tnum text-[12.5px] text-ink-muted">
                 {summary.files} object{summary.files === 1 ? "" : "s"}
                 {summary.folders
@@ -2122,11 +1888,25 @@ export function StorageExplorer({ user, notice }: { user: SignedInUser; notice?:
                 · {formatBytes(summary.bytes)}
                 {listing?.status === "ok" && listing.nextToken ? " so far — more below" : ""}
               </p>
-              <p className="hidden text-[12.5px] text-ink-faint sm:block">
-                {selectedNode
-                  ? `Selected: ${selectedNode.name}`
-                  : "↑ ↓ to browse · Enter to open a folder"}
-              </p>
+              <button
+                type="button"
+                onClick={() => setCloudOpen(true)}
+                className="order-first inline-flex shrink-0 items-center gap-1 py-1 text-[12.5px] font-medium text-accent-strong hover:underline lg:hidden"
+              >
+                <HomeCloudIcon size={17} /> Personal cloud
+              </button>
+              {scope === "bucket" && activeConnection ? (
+                <span
+                  className="hidden min-w-0 items-center gap-1.5 text-xs text-ink-muted sm:flex"
+                  title={connectionHealth?.message ?? activeConnection.name}
+                >
+                  {connectionHealth ? <span className={`size-1.5 shrink-0 rounded-full ${connectionHealth.ok ? "bg-success" : "bg-danger"}`} /> : null}
+                  <span className="truncate">
+                    {targetOf(activeConnection)}
+                    {connectionHealth && (connectionHealth.ok ? ` · ${connectionHealth.ms} ms` : " · Unreachable")}
+                  </span>
+                </span>
+              ) : null}
             </footer>
             )}
           </section>

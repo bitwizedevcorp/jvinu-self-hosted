@@ -65,7 +65,7 @@ async function findIn(driver: StorageDriver, parent: string, keys: Set<string>):
 }
 
 export async function planZip(input: {
-  connection: StoredConnection;
+  connection: Pick<StoredConnection, "id" | "presetId" | "endpoint">;
   driver: StorageDriver;
   userId: string;
   items: ZipItem[];
@@ -152,6 +152,20 @@ export function zipDownload(plan: ZipPlan, driver: StorageDriver): { stream: Rea
     skippable: (error) => (error instanceof StorageUserError && (error.status === 404 || error.status === 409) ? error.message : null),
   });
   return { stream, length };
+}
+
+/** The archive as an attachment, for the signed-in download and a shared folder's alike. */
+export function zipResponse(plan: ZipPlan, driver: StorageDriver): Response {
+  const { stream, length } = zipDownload(plan, driver);
+  const headers = new Headers({
+    "content-type": "application/zip",
+    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(plan.name)}`,
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  });
+  if (length !== null) headers.set("content-length", String(length));
+  return new Response(stream, { headers });
 }
 
 /** The archive's entries, each read from the cloud only when its turn comes. */

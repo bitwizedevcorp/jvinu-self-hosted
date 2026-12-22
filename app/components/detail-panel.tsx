@@ -9,6 +9,7 @@ import { publicUrlFor } from "../lib/public-url";
 import { keys } from "../lib/queries";
 import { api, keyOf, thumbUrlFor, type RemoteConnection } from "../lib/remote";
 import { formatBytes, formatDate, longTypeOf, type Bucket, type StorageNode } from "../lib/storage";
+import { ItemActions } from "./item-actions";
 import { FileGlyph, TINTS } from "./file-glyph";
 import {
   ChevronRight,
@@ -256,7 +257,7 @@ export function DetailPanel({
   onClose: () => void;
   starred: boolean;
   onToggleStar: () => void;
-  /** Opens the share dialog for this file. */
+  /** Opens the share dialog for this file or folder. */
   onShare: () => void;
   /** Downloads this folder as one zip. */
   onZip: () => void;
@@ -383,12 +384,7 @@ export function DetailPanel({
       className="material inspector-in flex h-full flex-col overflow-hidden rounded-2xl border border-line shadow-panel"
     >
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-          Quick Look
-        </span>
-        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent-strong">
-          Inspector
-        </span>
+        <span className="text-sm font-semibold text-ink">Details</span>
         <span className="flex-1" />
         {!isFolder && onQuickLook ? (
           <button
@@ -476,7 +472,7 @@ export function DetailPanel({
             <button
               type="button"
               onClick={() => onOpenNode(node)}
-              className="spring inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent-fill px-3 py-2.5 text-[13.5px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.98]"
+              className="spring inline-flex items-center justify-center gap-1.5 rounded-xl bg-action px-3 py-2.5 text-[13.5px] font-semibold text-on-action shadow-card transition hover:bg-action-hover active:scale-[0.98]"
             >
               <FolderIcon size={15} />
               Open Folder
@@ -491,9 +487,18 @@ export function DetailPanel({
             </button>
             <button
               type="button"
+              onClick={onShare}
+              aria-haspopup="dialog"
+              className="spring inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-[13px] font-semibold text-ink transition hover:bg-surface-raised active:scale-[0.98]"
+            >
+              <ShareIcon size={15} />
+              Share…
+            </button>
+            <button
+              type="button"
               onClick={onZip}
               aria-haspopup="dialog"
-              className="spring col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-[13px] font-semibold text-ink transition hover:bg-surface-raised active:scale-[0.98]"
+              className="spring inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-[13px] font-semibold text-ink transition hover:bg-surface-raised active:scale-[0.98]"
             >
               <DownloadIcon size={15} />
               Download as zip
@@ -505,7 +510,7 @@ export function DetailPanel({
               type="button"
               onClick={onShare}
               aria-haspopup="dialog"
-              className="spring inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent-fill px-3 py-2.5 text-[13.5px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.98]"
+              className="spring inline-flex items-center justify-center gap-1.5 rounded-xl bg-action px-3 py-2.5 text-[13.5px] font-semibold text-on-action shadow-card transition hover:bg-action-hover active:scale-[0.98]"
             >
               <ShareIcon size={15} />
               Share…
@@ -646,37 +651,10 @@ export function DetailPanel({
         ) : null}
 
         {connection?.readOnly ? (
-          <p className="mt-3 rounded-lg bg-surface-sunken px-3 py-2 text-center text-[12px] text-ink-muted">
-            Read-only connection — changes are turned off.
-          </p>
+          <p className="mt-3 text-center text-xs text-ink-muted">Read-only connection</p>
         ) : (
-          <div className="mt-2 grid grid-cols-4 gap-1.5" role="group" aria-label="Change this item">
-            {(
-              [
-                ["rename", "Rename"],
-                ["move", "Move…"],
-                ["copy", "Copy…"],
-                ["delete", "Delete"],
-              ] as const
-            ).map(([action, label]) => (
-              <button
-                key={action}
-                type="button"
-                onClick={() => onAction(action, node)}
-                className={`spring rounded-lg border border-line px-1 py-1.5 text-[12px] font-medium transition hover:bg-surface-sunken active:scale-[0.97] ${
-                  action === "delete" ? "text-danger" : "text-ink"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => onAction("metadata", node)}
-              className="spring col-span-4 rounded-lg border border-line px-1 py-1.5 text-[12px] font-medium text-ink transition hover:bg-surface-sunken active:scale-[0.97]"
-            >
-              Edit metadata…
-            </button>
+          <div className="mt-2 flex justify-center">
+            <ItemActions single onAction={(action) => onAction(action, node)} />
           </div>
         )}
 
@@ -698,7 +676,7 @@ export function DetailPanel({
           {encryption && encryption.state !== "unknown" ? (
             <Row label="Encryption">
               <span className={encryption.state === "encrypted" ? "inline-flex items-center gap-1" : "text-ink-muted"}>
-                {encryption.state === "encrypted" ? <LockIcon size={11} className="text-success" /> : null}
+                {encryption.state === "encrypted" ? <LockIcon size={11} className="text-key" /> : null}
                 {encryption.state === "encrypted" ? (encryption.detail ?? "Encrypted") : "Not encrypted at rest"}
               </span>
             </Row>

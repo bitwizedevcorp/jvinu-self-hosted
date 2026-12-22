@@ -8,7 +8,7 @@ import { CheckIcon, CloseIcon, LockIcon } from "./icons";
 const INPUT =
   "w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-[14px] tracking-[0.12em] text-ink outline-none transition placeholder:font-sans placeholder:tracking-normal placeholder:text-ink-faint focus:border-accent focus:ring-[3px] focus:ring-accent-ring";
 const PRIMARY =
-  "spring rounded-xl bg-accent-fill px-3.5 py-2 text-[13px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98] disabled:opacity-60";
+  "spring rounded-xl bg-action px-3.5 py-2 text-[13px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98] disabled:opacity-60";
 const SECONDARY =
   "rounded-xl border border-line-strong bg-surface px-3.5 py-2 text-[13px] font-semibold text-ink transition hover:bg-surface-sunken disabled:opacity-60";
 

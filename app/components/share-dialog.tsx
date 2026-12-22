@@ -59,7 +59,7 @@ function Select<T extends string | number>({
 }
 
 /**
- * Sharing one file. A jvinu link works on every connection: it can expire, stop after a
+ * Sharing one file, or a folder to look through (by a jvinu link only: no provider signs folders). A jvinu link works on every connection: it can expire, stop after a
  * number of downloads, ask for a password, and be revoked from Shared links. With a share
  * bucket set up, the file can be served from a copy there, where downloads cost less.
  * Where the provider signs links, a direct link is offered too — useful when this server
@@ -103,12 +103,13 @@ export function ShareDialog({
   }, []);
 
   const key = keyOf(node);
+  const isFolder = node.kind === "folder";
   const cost = downloadCost(connection.presetId, connection.endpoint, node.storageClassId ?? null, node.size ?? 0, connection.settings?.egressPerGb);
   const cap = /^\d+$/.test(limit) ? Number(limit) : null;
   const url = created ? shareUrlOf(created) : null;
 
   // The share bucket, if one is set up (and this isn't it).
-  const bucket = connections.find((item) => item.settings.shareTarget && item.id !== connection.id);
+  const bucket = isFolder ? undefined : connections.find((item) => item.settings.shareTarget && item.id !== connection.id);
   const bucketCost = bucket ? downloadCost(bucket.presetId, bucket.endpoint, null, node.size ?? 0, bucket.settings?.egressPerGb) : null;
   // Encrypted files stay encrypted at rest: only an encrypted share bucket may hold them.
   const bucketAllowed = Boolean(bucket) && (!connection.encrypted || Boolean(bucket?.encrypted)) && !bucket?.readOnly;
@@ -205,7 +206,7 @@ export function ShareDialog({
               Share
             </h2>
             <p className="truncate text-[12.5px] text-ink-muted" title={node.name}>
-              {node.name} · {formatBytes(node.size)}
+              {node.name} · {isFolder ? "Folder" : formatBytes(node.size)}
             </p>
           </div>
           <button
@@ -219,7 +220,7 @@ export function ShareDialog({
         </header>
 
         <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-5 py-5">
-          {connection.canShareLinks && !created ? (
+          {connection.canShareLinks && !isFolder && !created ? (
             <div role="group" aria-label="Kind of link" className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-surface-sunken p-1">
               {(
                 [
@@ -263,7 +264,7 @@ export function ShareDialog({
                   <button
                     type="button"
                     onClick={copyAgain}
-                    className="spring inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent-fill px-3.5 text-[13.5px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98]"
+                    className="spring inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-action px-3.5 text-[13.5px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98]"
                   >
                     {copied ? <CheckIcon size={15} /> : <LinkIcon size={15} />}
                     {copied ? "Copied" : "Copy"}
@@ -364,14 +365,22 @@ export function ShareDialog({
               ) : null}
 
               <div className="space-y-1.5 rounded-xl bg-surface-sunken px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-muted">
+                {isFolder ? (
+                  <p>
+                    <span className="font-medium text-ink">Everything in this folder is shared,</span> subfolders and files added later
+                    included. People can look through it and download single files, or all of it as one zip. Each file or zip counts as
+                    one download.
+                  </p>
+                ) : (
                 <p className="tnum">
                   <span className="font-medium text-ink">{describeDownloadCost(servingCost)}</span>
                   {servingCost.kind === "estimate" && cap !== null
                     ? ` · at most ${formatUsd(servingCost.usd * cap)} for ${cap.toLocaleString("en-US")} download${cap === 1 ? "" : "s"}`
                     : ""}
                 </p>
+                )}
                 <p>
-                  {serving.canShareLinks
+                  {serving.canShareLinks && !isFolder
                     ? `Each download comes straight from ${findPreset(serving.presetId)?.name ?? provider}, through a link that lasts a few minutes.`
                     : serving.encrypted
                       ? "Downloads pass through this server, which decrypts them on the way."
@@ -423,7 +432,7 @@ export function ShareDialog({
               type="submit"
               form={`${id}-form`}
               disabled={busy}
-              className="spring inline-flex items-center gap-2 rounded-xl bg-accent-fill px-4 py-2 text-[14px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
+              className="spring inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-[14px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
             >
               <LinkIcon size={15} />
               {busy ? "Creating…" : "Create link"}
@@ -432,7 +441,7 @@ export function ShareDialog({
             <button
               type="button"
               onClick={copyDirect}
-              className="spring inline-flex items-center gap-2 rounded-xl bg-accent-fill px-4 py-2 text-[14px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98]"
+              className="spring inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-[14px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98]"
             >
               <LinkIcon size={15} />
               Copy direct link

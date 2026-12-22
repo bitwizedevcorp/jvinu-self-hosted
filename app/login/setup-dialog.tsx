@@ -82,7 +82,7 @@ export function SetupDialog({ code: linkCode, codeValid }: { code: string; codeV
         <button
           type="button"
           onClick={() => ref.current?.showModal()}
-          className="spring w-full rounded-xl bg-accent-fill px-4 py-2.5 text-[14px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.98]"
+          className="spring w-full rounded-full bg-action px-4 py-2.5 text-[14px] font-semibold text-on-action shadow-card transition hover:bg-action-hover active:scale-[0.98]"
         >
           Set your password
         </button>
@@ -184,7 +184,7 @@ export function SetupDialog({ code: linkCode, codeValid }: { code: string; codeV
             <button
               type="submit"
               disabled={busy}
-              className="spring w-full rounded-xl bg-accent-fill px-4 py-2.5 text-[14px] font-semibold text-white shadow-card transition hover:bg-accent-hover active:scale-[0.98] disabled:opacity-60"
+              className="spring w-full rounded-full bg-action px-4 py-2.5 text-[14px] font-semibold text-on-action shadow-card transition hover:bg-action-hover active:scale-[0.98] disabled:opacity-75"
             >
               {busy ? "Setting it…" : "Set password and continue"}
             </button>

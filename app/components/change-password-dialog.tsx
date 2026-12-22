@@ -185,7 +185,7 @@ export function ChangePasswordDialog({ source, onClose }: { source: "app" | "env
               <button
                 type="submit"
                 disabled={busy}
-                className="spring rounded-xl bg-accent-fill px-4 py-2 text-[13.5px] font-semibold text-white transition hover:bg-accent-hover active:scale-[0.98] disabled:opacity-60"
+                className="spring rounded-xl bg-action px-4 py-2 text-[13.5px] font-semibold text-on-action transition hover:bg-action-hover active:scale-[0.98] disabled:opacity-60"
               >
                 {busy ? "Changing…" : "Change password"}
               </button>

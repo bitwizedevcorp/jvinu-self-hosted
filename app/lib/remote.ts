@@ -363,8 +363,6 @@ export const api = {
   disableTwoFactor: (code: string) => call<{ ok: true }>("/api/auth/two-factor", { method: "POST", ...json({ action: "disable", code }) }),
 
   storagePlan: () => call<PlanView>("/api/storage-plan"),
-  buyStorage: (blocks: number, billing: "month" | "year" = "month") =>
-    call<{ checkoutUrl: string }>("/api/storage-plan", { method: "POST", ...json({ blocks, billing }) }),
   syncStoragePlan: () => call<PlanView>("/api/storage-plan/sync", { method: "POST" }),
   storagePortal: () => call<{ url: string }>("/api/storage-plan/portal", { method: "POST" }),
 
